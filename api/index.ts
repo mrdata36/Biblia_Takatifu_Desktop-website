@@ -15,25 +15,54 @@ let cachedApp: App | null = null;
 let cachedDb: Firestore | null = null;
 let cachedKeys: { privateKey: crypto.KeyObject; publicKeyPem: string } | null = null;
 
-function parseServiceAccount(): Record<string, string> | null {
-  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
-  if (rawJson) {
+function stripOuterQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function parseServiceAccountWithStatus(): {
+  account: Record<string, string> | null;
+  status: 'ok' | 'missing' | 'invalid_json' | 'missing_fields';
+} {
+  const rawEnv = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawEnv) {
+    const cleaned = stripOuterQuotes(rawEnv);
+    let parsed: Record<string, unknown> | null = null;
     try {
-      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-      if (
-        typeof parsed.project_id === 'string' &&
-        typeof parsed.client_email === 'string' &&
-        typeof parsed.private_key === 'string'
-      ) {
-        return {
+      parsed = JSON.parse(cleaned) as Record<string, unknown>;
+    } catch {
+      // Try base64-decoded JSON as a fallback for single-line Vercel env vars
+      try {
+        const decoded = Buffer.from(cleaned, 'base64').toString('utf8');
+        parsed = JSON.parse(decoded) as Record<string, unknown>;
+      } catch {
+        return { account: null, status: 'invalid_json' };
+      }
+    }
+
+    if (
+      parsed &&
+      typeof parsed.project_id === 'string' &&
+      typeof parsed.client_email === 'string' &&
+      typeof parsed.private_key === 'string'
+    ) {
+      return {
+        account: {
           project_id: parsed.project_id,
           client_email: parsed.client_email,
           private_key: parsed.private_key.replace(/\\n/g, '\n'),
-        };
-      }
-    } catch {
-      return null;
+        },
+        status: 'ok',
+      };
     }
+    return { account: null, status: 'missing_fields' };
   }
 
   const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
@@ -41,13 +70,20 @@ function parseServiceAccount(): Record<string, string> | null {
   const privateKey = process.env.FIREBASE_PRIVATE_KEY?.trim();
   if (projectId && clientEmail && privateKey) {
     return {
-      project_id: projectId,
-      client_email: clientEmail,
-      private_key: privateKey.replace(/\\n/g, '\n'),
+      account: {
+        project_id: projectId,
+        client_email: clientEmail,
+        private_key: stripOuterQuotes(privateKey).replace(/\\n/g, '\n'),
+      },
+      status: 'ok',
     };
   }
 
-  return null;
+  return { account: null, status: 'missing' };
+}
+
+function parseServiceAccount(): Record<string, string> | null {
+  return parseServiceAccountWithStatus().account;
 }
 
 function getDb(): Firestore | null {
@@ -71,13 +107,16 @@ function getDb(): Firestore | null {
   return cachedDb;
 }
 
-function getSigningKeys(): { privateKey: crypto.KeyObject; publicKeyPem: string } | null {
-  if (cachedKeys) return cachedKeys;
-  const privEnv = process.env.ED25519_PRIVATE_KEY?.trim();
-  if (!privEnv) return null;
+function getSigningKeysWithStatus(): {
+  keys: { privateKey: crypto.KeyObject; publicKeyPem: string } | null;
+  status: 'ok' | 'missing' | 'invalid_format' | 'wrong_key_type';
+} {
+  if (cachedKeys) return { keys: cachedKeys, status: 'ok' };
+  const rawEnv = process.env.ED25519_PRIVATE_KEY?.trim();
+  if (!rawEnv) return { keys: null, status: 'missing' };
 
   try {
-    const normalized = privEnv.replace(/\\n/g, '\n');
+    const normalized = stripOuterQuotes(rawEnv).replace(/\\n/g, '\n');
     const privateKey = normalized.includes('BEGIN')
       ? crypto.createPrivateKey(normalized)
       : crypto.createPrivateKey({
@@ -86,17 +125,21 @@ function getSigningKeys(): { privateKey: crypto.KeyObject; publicKeyPem: string 
           type: 'pkcs8',
         });
     if (privateKey.asymmetricKeyType !== 'ed25519') {
-      return null;
+      return { keys: null, status: 'wrong_key_type' };
     }
     const publicKey = crypto.createPublicKey(privateKey);
     const publicKeyPem = publicKey
       .export({ type: 'spki', format: 'pem' })
       .toString();
     cachedKeys = { privateKey, publicKeyPem };
-    return cachedKeys;
+    return { keys: cachedKeys, status: 'ok' };
   } catch {
-    return null;
+    return { keys: null, status: 'invalid_format' };
   }
+}
+
+function getSigningKeys(): { privateKey: crypto.KeyObject; publicKeyPem: string } | null {
+  return getSigningKeysWithStatus().keys;
 }
 
 function normalizeToken(raw: unknown): string | null {
@@ -191,13 +234,19 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Health endpoint (booleans only, zero secrets exposed)
+// Health endpoint (booleans & safe status codes only, zero secrets exposed)
 app.get('/api/health', (_req: Request, res: Response) => {
+  const fb = parseServiceAccountWithStatus();
+  const sk = getSigningKeysWithStatus();
   res.json({
     ok: true,
     configured: {
-      firebase: Boolean(parseServiceAccount()),
-      signingKey: Boolean(getSigningKeys()),
+      firebase: Boolean(fb.account),
+      signingKey: Boolean(sk.keys),
+    },
+    status: {
+      firebase: fb.status,
+      signingKey: sk.status,
     },
   });
 });
