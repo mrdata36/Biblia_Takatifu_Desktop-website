@@ -1,0 +1,6 @@
+{
+  "name": "Biblia Takatifu Desktop",
+  "description": "Distribution website, manual payment approval dashboard, and Ed25519 licensing API for Biblia Takatifu Desktop by Mr. Data Tech.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

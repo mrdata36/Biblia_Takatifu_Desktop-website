@@ -1,0 +1,31 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email in ['tsengerema03@gmail.com', 'rudovickruben@gmail.com']) ||
+        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Installer binaries: publicly downloadable, admin-only upload/delete with extension & size guard (max 300MB)
+    match /installers/{platform}/{version}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && platform in ['windows', 'linux_appimage', 'linux_deb', 'macos']
+        && fileName.matches('.*\\.(exe|AppImage|appimage|deb|dmg)$')
+        && request.resource.size > 0
+        && request.resource.size <= 314572800;
+      allow delete: if isAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

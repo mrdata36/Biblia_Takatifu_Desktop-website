@@ -1,0 +1,247 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email in [
+        'tsengerema03@gmail.com',
+        'rudovickruben@gmail.com'
+      ];
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidRelease(data) {
+      return data.keys().hasAll([
+        'platform', 'version', 'fileName', 'downloadUrl',
+        'fileSize', 'releaseNotes', 'isLatest', 'downloadCount', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'platform', 'version', 'fileName', 'downloadUrl', 'storagePath',
+        'fileSize', 'releaseNotes', 'isLatest', 'downloadCount', 'createdAt'
+      ]) &&
+      data.platform in ['windows', 'linux_appimage', 'linux_deb', 'macos'] &&
+      data.version is string && data.version.size() >= 1 && data.version.size() <= 40 && data.version.matches('^[0-9A-Za-z._-]+$') &&
+      data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+      data.downloadUrl is string && data.downloadUrl.size() >= 8 && data.downloadUrl.size() <= 1000 && data.downloadUrl.matches('^https?://.+') &&
+      (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300)) &&
+      data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 1073741824 &&
+      data.releaseNotes is string && data.releaseNotes.size() <= 2000 &&
+      data.isLatest is bool &&
+      data.downloadCount is number && data.downloadCount >= 0 &&
+      data.createdAt is timestamp;
+    }
+
+    function expectedPlanAmount(plan) {
+      return plan == '6_months' ? 3000 : (plan == '1_year' ? 5000 : (plan == 'church_1_year' ? 15000 : -1));
+    }
+
+    function isValidOrderCreate(data, orderCode) {
+      return data.keys().hasAll([
+        'orderCode', 'customerName', 'phone', 'email', 'deviceId',
+        'plan', 'amountTzs', 'transactionRef', 'status', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderCode', 'customerName', 'phone', 'email', 'deviceId',
+        'plan', 'amountTzs', 'transactionRef', 'status', 'createdAt'
+      ]) &&
+      data.orderCode is string && data.orderCode == orderCode && data.orderCode.matches('^ORD-[A-Z0-9]{4}-[A-Z0-9]{4}$') &&
+      data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
+      data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 30 &&
+      data.email is string && data.email.size() <= 160 &&
+      data.deviceId is string && data.deviceId.size() <= 80 &&
+      data.plan in ['6_months', '1_year', 'church_1_year'] &&
+      data.amountTzs is number && data.amountTzs == expectedPlanAmount(data.plan) &&
+      data.transactionRef is string && data.transactionRef.size() >= 4 && data.transactionRef.size() <= 60 &&
+      data.status == 'pending' &&
+      data.createdAt == request.time;
+    }
+
+    function isValidOrderAdmin(data) {
+      return data.keys().hasAll([
+        'orderCode', 'customerName', 'phone', 'email', 'deviceId',
+        'plan', 'amountTzs', 'transactionRef', 'status', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderCode', 'customerName', 'phone', 'email', 'deviceId',
+        'plan', 'amountTzs', 'transactionRef', 'status',
+        'rejectReason', 'licenseId', 'licenseKey', 'createdAt', 'approvedAt'
+      ]) &&
+      data.orderCode is string && data.orderCode.size() >= 8 && data.orderCode.size() <= 24 &&
+      data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
+      data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 30 &&
+      data.email is string && data.email.size() <= 160 &&
+      data.deviceId is string && data.deviceId.size() <= 80 &&
+      data.plan in ['6_months', '1_year', 'church_1_year'] &&
+      data.amountTzs is number && data.amountTzs >= 0 &&
+      data.transactionRef is string && data.transactionRef.size() >= 4 && data.transactionRef.size() <= 60 &&
+      data.status in ['pending', 'approved', 'rejected'] &&
+      (!('rejectReason' in data) || (data.rejectReason is string && data.rejectReason.size() <= 300)) &&
+      (!('licenseId' in data) || (data.licenseId is string && data.licenseId.size() <= 60)) &&
+      (!('licenseKey' in data) || (data.licenseKey is string && data.licenseKey.size() <= 32)) &&
+      data.createdAt is timestamp &&
+      (!('approvedAt' in data) || data.approvedAt is timestamp);
+    }
+
+    function isValidLicense(data, licenseKey) {
+      return data.keys().hasAll([
+        'licenseKey', 'plan', 'durationDays', 'maxDevices',
+        'status', 'boundDeviceIds', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'licenseKey', 'plan', 'durationDays', 'maxDevices', 'status',
+        'blockReason', 'boundDeviceIds', 'orderCode', 'customerName',
+        'activatedAt', 'expiresAt', 'createdAt'
+      ]) &&
+      data.licenseKey is string && data.licenseKey == licenseKey && data.licenseKey.matches('^BTK-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$') &&
+      data.plan in ['6_months', '1_year', 'church_1_year'] &&
+      data.durationDays is number && data.durationDays in [180, 365] &&
+      data.maxDevices is number && data.maxDevices in [1, 4] &&
+      data.status in ['unused', 'active', 'expired', 'blocked'] &&
+      (!('blockReason' in data) || (data.blockReason is string && data.blockReason.size() <= 200)) &&
+      data.boundDeviceIds is list && data.boundDeviceIds.size() <= 4 &&
+      (data.boundDeviceIds.size() == 0 || data.boundDeviceIds[0] is string) &&
+      (!('orderCode' in data) || (data.orderCode is string && data.orderCode.size() <= 24)) &&
+      (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 120)) &&
+      (!('activatedAt' in data) || data.activatedAt is timestamp) &&
+      (!('expiresAt' in data) || data.expiresAt is timestamp) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+        'mpesaNumber', 'mpesaName', 'mixxByYasNumber', 'mixxByYasName',
+        'airtelMoneyNumber', 'airtelMoneyName', 'lipaNamba',
+        'paymentInstructionsNote', 'supportWhatsapp', 'supportPhone',
+        'supportEmail', 'businessName', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'mpesaNumber', 'mpesaName', 'mixxByYasNumber', 'mixxByYasName',
+        'airtelMoneyNumber', 'airtelMoneyName', 'lipaNamba',
+        'paymentInstructionsNote', 'supportWhatsapp', 'supportPhone',
+        'supportEmail', 'businessName', 'updatedAt'
+      ]) &&
+      data.mpesaNumber is string && data.mpesaNumber.size() <= 40 &&
+      data.mpesaName is string && data.mpesaName.size() <= 100 &&
+      data.mixxByYasNumber is string && data.mixxByYasNumber.size() <= 40 &&
+      data.mixxByYasName is string && data.mixxByYasName.size() <= 100 &&
+      data.airtelMoneyNumber is string && data.airtelMoneyNumber.size() <= 40 &&
+      data.airtelMoneyName is string && data.airtelMoneyName.size() <= 100 &&
+      data.lipaNamba is string && data.lipaNamba.size() <= 40 &&
+      data.paymentInstructionsNote is string && data.paymentInstructionsNote.size() <= 1000 &&
+      data.supportWhatsapp is string && data.supportWhatsapp.size() <= 40 &&
+      data.supportPhone is string && data.supportPhone.size() <= 40 &&
+      data.supportEmail is string && data.supportEmail.size() <= 160 &&
+      data.businessName is string && data.businessName.size() <= 100 &&
+      data.updatedAt == request.time;
+    }
+
+    // Trusted admin UID allowlist (managed only via Console or Admin SDK)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Startup connectivity check doc
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // Installer releases
+    match /releases/{releaseId} {
+      allow get: if isValidId(releaseId) && (existing().isLatest == true || isAdmin());
+      allow list: if existing().isLatest == true || isAdmin();
+      allow create: if isAdmin() && isValidId(releaseId) && isValidRelease(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(releaseId) && isValidRelease(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'platform', 'version', 'fileName', 'downloadUrl', 'storagePath',
+          'fileSize', 'releaseNotes', 'isLatest', 'downloadCount'
+        ]);
+      allow delete: if isAdmin() && isValidId(releaseId);
+    }
+
+    // Manual payment orders (docId == orderCode)
+    match /orders/{orderCode} {
+      allow get: if isValidId(orderCode) && orderCode.matches('^ORD-[A-Z0-9]{4}-[A-Z0-9]{4}$');
+      allow list: if isAdmin();
+      allow create: if isValidId(orderCode) && isValidOrderCreate(incoming(), orderCode);
+      allow update: if isAdmin() && isValidId(orderCode) && isValidOrderAdmin(incoming()) &&
+        incoming().orderCode == existing().orderCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'rejectReason', 'licenseId', 'licenseKey', 'approvedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(orderCode);
+    }
+
+    // Licenses (docId == licenseKey) — Cloud Functions Admin SDK mutates boundDeviceIds
+    match /licenses/{licenseKey} {
+      allow get: if isAdmin() && isValidId(licenseKey);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(licenseKey) && isValidLicense(incoming(), licenseKey) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(licenseKey) && isValidLicense(incoming(), licenseKey) &&
+        incoming().licenseKey == existing().licenseKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'blockReason', 'boundDeviceIds', 'activatedAt', 'expiresAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(licenseKey);
+    }
+
+    // Trials — read by Admin only, mutated strictly by Cloud Functions (Admin SDK)
+    match /trials/{deviceId} {
+      allow get: if isAdmin() && isValidId(deviceId);
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Dynamic Payment & Contact Settings
+    match /settings/{settingId} {
+      allow get: if settingId == 'payment_and_contact';
+      allow list: if isAdmin();
+      allow create: if isAdmin() && settingId == 'payment_and_contact' && isValidSettings(incoming());
+      allow update: if isAdmin() && settingId == 'payment_and_contact' && isValidSettings(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'mpesaNumber', 'mpesaName', 'mixxByYasNumber', 'mixxByYasName',
+          'airtelMoneyNumber', 'airtelMoneyName', 'lipaNamba',
+          'paymentInstructionsNote', 'supportWhatsapp', 'supportPhone',
+          'supportEmail', 'businessName', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}
