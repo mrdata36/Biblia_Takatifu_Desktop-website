@@ -37,17 +37,22 @@ export function SiteFooter({ onNavigate }: SiteFooterProps) {
                 </a>
               </>
             )}
-            {phone && (
-              <>
-                <span aria-hidden="true">·</span>
-                <a
-                  href={`tel:${phone.replace(/\s+/g, '')}`}
-                  className="font-mono hover:text-[#111827] tabular-nums"
-                >
-                  {phone}
-                </a>
-              </>
-            )}
+            {phone &&
+              phone
+                .split(',')
+                .map((p) => p.trim())
+                .filter(Boolean)
+                .map((num) => (
+                  <span key={num} className="inline-flex items-center gap-x-2">
+                    <span aria-hidden="true">·</span>
+                    <a
+                      href={`tel:${num.replace(/\s+/g, '')}`}
+                      className="font-mono hover:text-[#111827] tabular-nums"
+                    >
+                      {num}
+                    </a>
+                  </span>
+                ))}
             {waDigits && (
               <>
                 <span aria-hidden="true">·</span>

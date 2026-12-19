@@ -4,6 +4,10 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/(.*)",
+      "destination": "/api/index.ts"
+    },
+    {
       "source": "/((?!api/|src/|assets/|.*\\..*).*)",
       "destination": "/index.html"
     }

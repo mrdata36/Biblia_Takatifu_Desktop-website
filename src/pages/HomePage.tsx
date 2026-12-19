@@ -1,10 +1,11 @@
-import { ArrowDownToLine, Monitor, Terminal } from 'lucide-react';
+import { ArrowDownToLine, CheckCircle2, Monitor, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ImageWithFallback } from '../components/ImageWithFallback';
 import { useFirebase } from '../context/FirebaseContext';
 import { isFirebaseConfigured } from '../lib/firebase';
 import { fetchLatestReleases, type ReleaseDoc } from '../lib/firestoreService';
 import { formatBytes, formatDate, formatTzs } from '../lib/format';
+import { detectClientOs, OS_DISPLAY_NAME, type DetectedOs } from '../lib/osDetect';
 import { PLAN_LIST, type PlatformId } from '../lib/plans';
 
 interface HomePageProps {
@@ -27,6 +28,11 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const [totalDownloads, setTotalDownloads] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [detectedOs, setDetectedOs] = useState<DetectedOs>('unknown');
+
+  useEffect(() => {
+    setDetectedOs(detectClientOs());
+  }, []);
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
@@ -59,6 +65,11 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const macosRelease = byPlatform.macos;
   const primaryLinux = linuxAppImage ?? linuxDeb;
   const businessName = settings.businessName?.trim() || 'Mr. Data Tech';
+  const isWindows = detectedOs === 'windows';
+  const isLinux = detectedOs === 'linux';
+  const isMacos = detectedOs === 'macos';
+  const detectedLabel =
+    detectedOs !== 'unknown' ? OS_DISPLAY_NAME[detectedOs] : null;
 
   return (
     <main>
@@ -87,10 +98,16 @@ export function HomePage({ onNavigate }: HomePageProps) {
                     .getElementById('download')
                     ?.scrollIntoView({ behavior: 'smooth' });
                 }}
-                className="inline-flex items-center gap-2 px-6 py-3 text-sm font-medium text-white bg-[#1B365D] rounded-md hover:bg-[#142A49] transition-colors whitespace-nowrap"
+                className={`inline-flex items-center gap-2 px-6 py-3 text-sm font-medium text-white rounded-md transition-colors whitespace-nowrap ${
+                  detectedLabel
+                    ? 'bg-[#15803D] hover:bg-[#166534]'
+                    : 'bg-[#1B365D] hover:bg-[#142A49]'
+                }`}
               >
                 <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
-                <span>Pakua Programu</span>
+                <span>
+                  {detectedLabel ? `Pakua kwa ${detectedLabel}` : 'Pakua Programu'}
+                </span>
               </a>
               <button
                 type="button"
@@ -131,8 +148,17 @@ export function HomePage({ onNavigate }: HomePageProps) {
                 Pakua toleo la hivi karibuni
               </h2>
               <p className="text-sm sm:text-base text-[#4B5563]">
-                Chagua mfumo wa kompyuta yako. Jaribu bure kwa masaa 24 baada ya
-                kusakinisha.
+                {detectedLabel ? (
+                  <>
+                    Mfumo uliotambuliwa kwenye kompyuta yako:{' '}
+                    <span className="font-semibold text-[#15803D]">
+                      {detectedLabel}
+                    </span>
+                    . Jaribu bure kwa masaa 24 baada ya kusakinisha.
+                  </>
+                ) : (
+                  'Chagua mfumo wa kompyuta yako. Jaribu bure kwa masaa 24 baada ya kusakinisha.'
+                )}
               </p>
             </div>
             {!loading && totalDownloads > 0 && (
@@ -150,13 +176,32 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Windows Card */}
-            <div className="flex flex-col justify-between p-6 rounded-lg border border-[#E4E6E8] bg-[#F9F9F7] space-y-6">
+            <div
+              className={`flex flex-col justify-between p-6 rounded-lg border space-y-6 transition-colors ${
+                isWindows
+                  ? 'border-[#15803D] bg-[#F0FDF4] ring-1 ring-[#15803D]'
+                  : 'border-[#E4E6E8] bg-[#F9F9F7]'
+              }`}
+            >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-sans text-lg font-semibold text-[#111827]">
-                    Windows
-                  </h3>
-                  <Monitor className="w-4 h-4 text-[#4B5563]" aria-hidden="true" />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="font-sans text-lg font-semibold text-[#111827]">
+                      Windows
+                    </h3>
+                    {isWindows && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#15803D] whitespace-nowrap">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>OS yako</span>
+                      </span>
+                    )}
+                  </div>
+                  <Monitor
+                    className={`w-4 h-4 shrink-0 ${
+                      isWindows ? 'text-[#15803D]' : 'text-[#4B5563]'
+                    }`}
+                    aria-hidden="true"
+                  />
                 </div>
                 <p className="text-xs text-[#4B5563]">
                   Windows 10 / 11 (64-bit) · .exe
@@ -194,7 +239,11 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   href={windowsRelease.downloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white bg-[#1B365D] rounded-md hover:bg-[#142A49] transition-colors whitespace-nowrap"
+                  className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white rounded-md transition-colors whitespace-nowrap ${
+                    isWindows
+                      ? 'bg-[#15803D] hover:bg-[#166534]'
+                      : 'bg-[#1B365D] hover:bg-[#142A49]'
+                  }`}
                 >
                   <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
                   <span>Pakua Windows (.exe)</span>
@@ -211,13 +260,32 @@ export function HomePage({ onNavigate }: HomePageProps) {
             </div>
 
             {/* Linux Card */}
-            <div className="flex flex-col justify-between p-6 rounded-lg border border-[#E4E6E8] bg-[#F9F9F7] space-y-6">
+            <div
+              className={`flex flex-col justify-between p-6 rounded-lg border space-y-6 transition-colors ${
+                isLinux
+                  ? 'border-[#15803D] bg-[#F0FDF4] ring-1 ring-[#15803D]'
+                  : 'border-[#E4E6E8] bg-[#F9F9F7]'
+              }`}
+            >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-sans text-lg font-semibold text-[#111827]">
-                    Linux
-                  </h3>
-                  <Terminal className="w-4 h-4 text-[#4B5563]" aria-hidden="true" />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="font-sans text-lg font-semibold text-[#111827]">
+                      Linux
+                    </h3>
+                    {isLinux && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#15803D] whitespace-nowrap">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>OS yako</span>
+                      </span>
+                    )}
+                  </div>
+                  <Terminal
+                    className={`w-4 h-4 shrink-0 ${
+                      isLinux ? 'text-[#15803D]' : 'text-[#4B5563]'
+                    }`}
+                    aria-hidden="true"
+                  />
                 </div>
                 <p className="text-xs text-[#4B5563]">
                   Ubuntu / Debian / Mint · .AppImage / .deb
@@ -261,7 +329,11 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       href={linuxAppImage.downloadUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white bg-[#1B365D] rounded-md hover:bg-[#142A49] transition-colors whitespace-nowrap"
+                      className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white rounded-md transition-colors whitespace-nowrap ${
+                        isLinux
+                          ? 'bg-[#15803D] hover:bg-[#166534]'
+                          : 'bg-[#1B365D] hover:bg-[#142A49]'
+                      }`}
                     >
                       <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
                       <span>Pakua (.AppImage)</span>
@@ -274,8 +346,12 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       rel="noopener noreferrer"
                       className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                         linuxAppImage
-                          ? 'border border-[#E4E6E8] bg-white text-[#111827] hover:bg-[#F3F4F6]'
-                          : 'text-white bg-[#1B365D] hover:bg-[#142A49]'
+                          ? isLinux
+                            ? 'border border-[#86EFAC] bg-white text-[#166534] hover:bg-[#DCFCE7]'
+                            : 'border border-[#E4E6E8] bg-white text-[#111827] hover:bg-[#F3F4F6]'
+                          : isLinux
+                            ? 'text-white bg-[#15803D] hover:bg-[#166534]'
+                            : 'text-white bg-[#1B365D] hover:bg-[#142A49]'
                       }`}
                     >
                       <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
@@ -295,13 +371,32 @@ export function HomePage({ onNavigate }: HomePageProps) {
             </div>
 
             {/* macOS Card */}
-            <div className="flex flex-col justify-between p-6 rounded-lg border border-[#E4E6E8] bg-[#F9F9F7] space-y-6">
+            <div
+              className={`flex flex-col justify-between p-6 rounded-lg border space-y-6 transition-colors ${
+                isMacos
+                  ? 'border-[#15803D] bg-[#F0FDF4] ring-1 ring-[#15803D]'
+                  : 'border-[#E4E6E8] bg-[#F9F9F7]'
+              }`}
+            >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-sans text-lg font-semibold text-[#111827]">
-                    macOS
-                  </h3>
-                  <Monitor className="w-4 h-4 text-[#4B5563]" aria-hidden="true" />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="font-sans text-lg font-semibold text-[#111827]">
+                      macOS
+                    </h3>
+                    {isMacos && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#15803D] whitespace-nowrap">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>OS yako</span>
+                      </span>
+                    )}
+                  </div>
+                  <Monitor
+                    className={`w-4 h-4 shrink-0 ${
+                      isMacos ? 'text-[#15803D]' : 'text-[#4B5563]'
+                    }`}
+                    aria-hidden="true"
+                  />
                 </div>
                 <p className="text-xs text-[#4B5563]">
                   Apple Silicon &amp; Intel · .dmg
@@ -339,7 +434,11 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   href={macosRelease.downloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white bg-[#1B365D] rounded-md hover:bg-[#142A49] transition-colors whitespace-nowrap"
+                  className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white rounded-md transition-colors whitespace-nowrap ${
+                    isMacos
+                      ? 'bg-[#15803D] hover:bg-[#166534]'
+                      : 'bg-[#1B365D] hover:bg-[#142A49]'
+                  }`}
                 >
                   <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
                   <span>Pakua macOS (.dmg)</span>
@@ -426,8 +525,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
                 Vifurushi vya Leseni
               </h2>
               <p className="text-base text-[#4B5563]">
-                Lipa kwa M-Pesa, Mixx by Yas, au Airtel Money. Baada ya uthibitisho
-                unapata License Key yako mara moja.
+                Lipa kupitia Lipa Namba. Baada ya uthibitisho unapata License Key
+                yako mara moja.
               </p>
             </div>
             <button

@@ -37,24 +37,9 @@ export function BuyPage({ queryString, onNavigate }: BuyPageProps) {
 
   const paymentMethods = [
     {
-      label: 'M-Pesa',
-      number: settings.mpesaNumber.trim(),
-      name: settings.mpesaName.trim(),
-    },
-    {
-      label: 'Mixx by Yas',
-      number: settings.mixxByYasNumber.trim(),
-      name: settings.mixxByYasName.trim(),
-    },
-    {
-      label: 'Airtel Money',
-      number: settings.airtelMoneyNumber.trim(),
-      name: settings.airtelMoneyName.trim(),
-    },
-    {
       label: 'Lipa Namba',
       number: settings.lipaNamba.trim(),
-      name: settings.businessName.trim(),
+      name: (settings.mpesaName || settings.businessName).trim(),
     },
   ].filter((m) => m.number.length > 0);
 
@@ -107,7 +92,7 @@ export function BuyPage({ queryString, onNavigate }: BuyPageProps) {
           Nunua Leseni ya Biblia Takatifu
         </h1>
         <p className="text-base text-[#4B5563]">
-          Chagua kifurushi chako, tuma malipo kupitia mtandao wa simu, kisha jaza
+          Chagua kifurushi chako, tuma malipo kupitia Lipa Namba, kisha jaza
           kumbukumbu ya muamala ili uhakikiwe na kupokea License Key yako.
         </p>
       </div>
@@ -321,7 +306,7 @@ export function BuyPage({ queryString, onNavigate }: BuyPageProps) {
 
             <label className="block space-y-1.5">
               <span className="text-sm font-medium text-[#111827]">
-                Kumbukumbu ya Muamala (M-Pesa Code)
+                Kumbukumbu ya Muamala (Code ya Malipo)
               </span>
               <input
                 type="text"

@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Clock,
   MessageCircle,
+  Phone,
   RefreshCw,
   Search,
   XCircle,
@@ -24,6 +25,11 @@ interface OrderStatusPageProps {
   orderCode?: string;
   onNavigate: (path: string) => void;
 }
+
+const ADMIN_CONTACT_NUMBERS = [
+  { label: 'Msimamizi 1', display: '0622 359 874', raw: '0622359874' },
+  { label: 'Msimamizi 2', display: '0618 408 568', raw: '0618408568' },
+];
 
 export function OrderStatusPage({ orderCode, onNavigate }: OrderStatusPageProps) {
   const { settings } = useFirebase();
@@ -214,19 +220,80 @@ export function OrderStatusPage({ orderCode, onNavigate }: OrderStatusPageProps)
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Angalia Tena</span>
                 </button>
-                {waDigits && (
-                  <a
-                    href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
-                      `Habari, naomba msaada kuhakiki oda yangu ${order.orderCode} (Muamala: ${order.transactionRef}).`
-                    )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#1B365D] border border-[#E4E6E8] rounded-md hover:bg-[#F3F4F6] transition-colors whitespace-nowrap"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Ulizia WhatsApp</span>
-                  </a>
-                )}
+                {waDigits &&
+                  !ADMIN_CONTACT_NUMBERS.some(
+                    (n) => normalizeWhatsappNumber(n.raw) === waDigits
+                  ) && (
+                    <a
+                      href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+                        `Habari, naomba msaada kuhakiki oda yangu ${order.orderCode} (Muamala: ${order.transactionRef}).`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#1B365D] border border-[#E4E6E8] rounded-md hover:bg-[#F3F4F6] transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Ulizia WhatsApp</span>
+                    </a>
+                  )}
+              </div>
+
+              <div className="p-4 sm:p-5 rounded-md border border-[#E4E6E8] bg-[#F9F9F7] space-y-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-[#111827]">
+                    Kuna ucheleweshaji? Wasiliana na Wasimamizi
+                  </p>
+                  <p className="text-xs text-[#4B5563]">
+                    Piga simu au tuma ujumbe wa WhatsApp ukitaja Order Code yako (
+                    <span className="font-mono text-[#111827]">
+                      {order.orderCode}
+                    </span>
+                    ).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {ADMIN_CONTACT_NUMBERS.map((admin) => {
+                    const wa = normalizeWhatsappNumber(admin.raw);
+                    const message = encodeURIComponent(
+                      `Habari, naomba msaada kuhakiki malipo ya oda yangu ${order.orderCode} (Muamala: ${order.transactionRef}).`
+                    );
+                    return (
+                      <div
+                        key={admin.raw}
+                        className="p-3 rounded-md border border-[#E4E6E8] bg-white space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs text-[#4B5563]">{admin.label}</p>
+                            <p className="font-mono text-sm font-semibold text-[#111827] tabular-nums">
+                              {admin.display}
+                            </p>
+                          </div>
+                          <CopyButton value={admin.raw} label="Nakili" />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={`tel:${admin.raw}`}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#111827] border border-[#E4E6E8] rounded-md hover:bg-[#F3F4F6] transition-colors whitespace-nowrap"
+                          >
+                            <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Piga Simu</span>
+                          </a>
+                          <a
+                            href={`https://wa.me/${wa}?text=${message}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#15803D] rounded-md hover:bg-[#166534] transition-colors whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>WhatsApp</span>
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -305,10 +372,30 @@ export function OrderStatusPage({ orderCode, onNavigate }: OrderStatusPageProps)
                       {supportEmail}
                     </a>
                   </>
-                ) : null}
-                {supportPhone ? ` au piga ${supportPhone}` : ''} ukitaja Order Code
-                yako ({order.orderCode}).
+                ) : null}{' '}
+                ukitaja Order Code yako ({order.orderCode}).
               </p>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#374151]">
+                <span className="font-medium">Namba za wasimamizi:</span>
+                {ADMIN_CONTACT_NUMBERS.map((admin) => (
+                  <a
+                    key={admin.raw}
+                    href={`tel:${admin.raw}`}
+                    className="font-mono underline text-[#1B365D] tabular-nums"
+                  >
+                    {admin.display}
+                  </a>
+                ))}
+                {supportPhone &&
+                  !ADMIN_CONTACT_NUMBERS.some((a) => supportPhone.includes(a.raw)) && (
+                    <a
+                      href={`tel:${supportPhone.replace(/\s+/g, '')}`}
+                      className="font-mono underline text-[#1B365D] tabular-nums"
+                    >
+                      {supportPhone}
+                    </a>
+                  )}
+              </div>
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
                   type="button"

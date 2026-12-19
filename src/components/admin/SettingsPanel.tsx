@@ -56,7 +56,14 @@ export function SettingsPanel() {
     setSavedNotice(null);
     setSaving(true);
     try {
-      await savePaymentSettings(form);
+      await savePaymentSettings({
+        ...form,
+        mpesaNumber: '',
+        mixxByYasNumber: '',
+        mixxByYasName: '',
+        airtelMoneyNumber: '',
+        airtelMoneyName: '',
+      });
       setSavedNotice(
         'Mipangilio imehifadhiwa. Kurasa za /buy, /order, na Footer zimesasishwa moja kwa moja.'
       );
@@ -83,89 +90,40 @@ export function SettingsPanel() {
         </div>
       )}
 
-      {/* Payment Details */}
+      {/* Payment Details (Lipa Namba Only) */}
       <section className="p-6 rounded-lg border border-[#E4E6E8] bg-white space-y-5">
         <div className="space-y-1 border-b border-[#E4E6E8] pb-3">
           <h2 className="font-sans text-base font-semibold text-[#111827]">
-            Taarifa za Malipo
+            Taarifa za Malipo (Lipa Namba)
           </h2>
           <p className="text-sm text-[#4B5563]">
-            Namba hizi zinaonekana papo hapo kwenye ukurasa wa malipo (`/buy`).
+            Lipa Namba hii inaonekana papo hapo kwenye ukurasa wa malipo (/buy).
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[#111827]">Namba ya M-Pesa</span>
+            <span className="text-sm font-medium text-[#111827]">Lipa Namba</span>
             <input
               type="text"
-              value={form.mpesaNumber}
-              onChange={(e) => update('mpesaNumber', e.target.value)}
-              placeholder="075X XXX XXX"
-              className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
-            />
-          </label>
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[#111827]">Jina la Akaunti (M-Pesa)</span>
-            <input
-              type="text"
-              value={form.mpesaName}
-              onChange={(e) => update('mpesaName', e.target.value)}
-              placeholder="Mr. Data Tech"
-              className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
-            />
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[#111827]">Namba ya Mixx by Yas</span>
-            <input
-              type="text"
-              value={form.mixxByYasNumber}
-              onChange={(e) => update('mixxByYasNumber', e.target.value)}
-              placeholder="071X XXX XXX"
-              className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
-            />
-          </label>
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[#111827]">Jina la Akaunti (Mixx by Yas)</span>
-            <input
-              type="text"
-              value={form.mixxByYasName}
-              onChange={(e) => update('mixxByYasName', e.target.value)}
-              placeholder="Mr. Data Tech"
-              className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
-            />
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[#111827]">Namba ya Airtel Money</span>
-            <input
-              type="text"
-              value={form.airtelMoneyNumber}
-              onChange={(e) => update('airtelMoneyNumber', e.target.value)}
-              placeholder="078X XXX XXX"
-              className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
-            />
-          </label>
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[#111827]">Jina la Akaunti (Airtel Money)</span>
-            <input
-              type="text"
-              value={form.airtelMoneyName}
-              onChange={(e) => update('airtelMoneyName', e.target.value)}
-              placeholder="Mr. Data Tech"
-              className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
-            />
-          </label>
-
-          <label className="block space-y-1.5 sm:col-span-2">
-            <span className="text-sm font-medium text-[#111827]">Lipa Namba (Si lazima)</span>
-            <input
-              type="text"
+              required
               value={form.lipaNamba}
               onChange={(e) => update('lipaNamba', e.target.value)}
               placeholder="Mfano: 5432109"
               className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
+            />
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium text-[#111827]">
+              Jina la Lipa Namba / Mtandao
+            </span>
+            <input
+              type="text"
+              value={form.mpesaName}
+              onChange={(e) => update('mpesaName', e.target.value)}
+              placeholder="Mfano: Mr. Data Tech (M-Pesa / Mixx / Airtel)"
+              className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
             />
           </label>
 
@@ -177,7 +135,7 @@ export function SettingsPanel() {
               rows={3}
               value={form.paymentInstructionsNote}
               onChange={(e) => update('paymentInstructionsNote', e.target.value)}
-              placeholder="Tuma kiasi kamili kisha weka namba ya muamala hapa chini."
+              placeholder="Tuma kiasi kamili kupitia Lipa Namba kisha weka kumbukumbu ya muamala hapa chini."
               className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D1D5DB] bg-white text-[#111827] focus:border-[#1B365D] focus:outline-none"
             />
           </label>
@@ -191,7 +149,7 @@ export function SettingsPanel() {
             Taarifa za Mawasiliano
           </h2>
           <p className="text-sm text-[#4B5563]">
-            Zinatumika kwenye Footer, ukurasa wa `/buy`, `/order`, na viungo vya
+            Zinatumika kwenye Footer, ukurasa wa /buy, /order, na viungo vya
             msaada wa WhatsApp.
           </p>
         </div>

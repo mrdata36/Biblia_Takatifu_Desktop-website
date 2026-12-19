@@ -52,6 +52,11 @@ export interface PaymentAndContactSettings {
   updatedAt?: string | null;
 }
 
+const DEFAULT_SUPPORT_WHATSAPP = '255622359874';
+const DEFAULT_SUPPORT_PHONE = '0622359874, 0618408568';
+const DEFAULT_SUPPORT_EMAIL = 'tzdatascientist36@gmail.com';
+const DEFAULT_BUSINESS_NAME = 'Mr. Data Tech';
+
 export const EMPTY_SETTINGS: PaymentAndContactSettings = {
   mpesaNumber: '',
   mpesaName: '',
@@ -61,10 +66,10 @@ export const EMPTY_SETTINGS: PaymentAndContactSettings = {
   airtelMoneyName: '',
   lipaNamba: '',
   paymentInstructionsNote: '',
-  supportWhatsapp: '',
-  supportPhone: '',
-  supportEmail: '',
-  businessName: 'Mr. Data Tech',
+  supportWhatsapp: DEFAULT_SUPPORT_WHATSAPP,
+  supportPhone: DEFAULT_SUPPORT_PHONE,
+  supportEmail: DEFAULT_SUPPORT_EMAIL,
+  businessName: DEFAULT_BUSINESS_NAME,
   updatedAt: null,
 };
 
@@ -131,13 +136,22 @@ function parseSettings(data: Record<string, unknown> | undefined): PaymentAndCon
     lipaNamba: typeof data.lipaNamba === 'string' ? data.lipaNamba : '',
     paymentInstructionsNote:
       typeof data.paymentInstructionsNote === 'string' ? data.paymentInstructionsNote : '',
-    supportWhatsapp: typeof data.supportWhatsapp === 'string' ? data.supportWhatsapp : '',
-    supportPhone: typeof data.supportPhone === 'string' ? data.supportPhone : '',
-    supportEmail: typeof data.supportEmail === 'string' ? data.supportEmail : '',
+    supportWhatsapp:
+      typeof data.supportWhatsapp === 'string' && data.supportWhatsapp.trim()
+        ? data.supportWhatsapp
+        : DEFAULT_SUPPORT_WHATSAPP,
+    supportPhone:
+      typeof data.supportPhone === 'string' && data.supportPhone.trim()
+        ? data.supportPhone
+        : DEFAULT_SUPPORT_PHONE,
+    supportEmail:
+      typeof data.supportEmail === 'string' && data.supportEmail.trim()
+        ? data.supportEmail
+        : DEFAULT_SUPPORT_EMAIL,
     businessName:
       typeof data.businessName === 'string' && data.businessName.trim()
         ? data.businessName
-        : 'Mr. Data Tech',
+        : DEFAULT_BUSINESS_NAME,
     updatedAt: formatTimestamp(data.updatedAt),
   };
 }
