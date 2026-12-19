@@ -105,7 +105,7 @@ export function AdminPage() {
   }
 
   if (!user || !isAdmin) {
-    return <AdminAuthScreen unauthorizedEmail={user && !isAdmin ? user.email : null} />;
+    return <AdminAuthScreen unauthorizedUser={user && !isAdmin ? user : null} />;
   }
 
   const navItems: Array<{

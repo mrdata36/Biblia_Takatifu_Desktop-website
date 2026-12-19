@@ -1,5 +1,5 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import { getAuth, type Auth } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -52,8 +52,6 @@ if (isFirebaseConfigured) {
 export const db = dbInstance as Firestore;
 export const auth = authInstance as Auth;
 export const storage = storageInstance as FirebaseStorage;
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const FIRESTORE_DATABASE_ID = resolvedDatabaseId;
 export const FIREBASE_PROJECT_ID = resolvedConfig.projectId;
