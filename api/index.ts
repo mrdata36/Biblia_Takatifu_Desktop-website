@@ -7,6 +7,7 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase-admin/firestore';
+import { apiErrorHandler } from './errorHandler';
 
 const DEFAULT_SUPPORT_EMAIL = 'tzdatascientist36@gmail.com';
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -202,8 +203,8 @@ async function getSupportEmail(db: Firestore): Promise<string> {
     const snap = await db.collection('settings').doc('payment_and_contact').get();
     const email = snap.data()?.supportEmail;
     if (typeof email === 'string' && email.trim()) return email.trim();
-  } catch {
-    // Fallback to default below
+  } catch (error) {
+    console.error('Could not read payment contact settings from Firestore:', error);
   }
   return DEFAULT_SUPPORT_EMAIL;
 }
@@ -690,11 +691,6 @@ app.use('/api', (_req: Request, res: Response) => {
 });
 
 // Safe error handler (never leaks stack traces or env vars)
-app.use((_err: Error, _req: Request, res: Response, _next: NextFunction) => {
-  res.status(500).json({
-    error: 'Hitilafu ya server imetokea. Jaribu tena baadaye.',
-    code: 'internal_error',
-  });
-});
+app.use(apiErrorHandler);
 
 export default app;
