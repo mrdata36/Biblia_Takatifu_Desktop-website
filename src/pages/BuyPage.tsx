@@ -1,9 +1,10 @@
 import { ArrowRight, Check, MessageCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CopyButton } from '../components/CopyButton';
 import { useFirebase } from '../context/FirebaseContext';
 import { extractFriendlyFirestoreMessage, isFirebaseConfigured } from '../lib/firebase';
 import { createPublicOrder } from '../lib/firestoreService';
+import { parseCheckoutParams } from '../lib/checkoutParams';
 import { formatTzs } from '../lib/format';
 import { normalizeWhatsappNumber } from '../lib/licenseKeys';
 import { PLAN_LIST, PLAN_MAP, type PlanId } from '../lib/plans';
@@ -15,23 +16,29 @@ interface BuyPageProps {
 
 export function BuyPage({ queryString, onNavigate }: BuyPageProps) {
   const { settings, settingsLoaded } = useFirebase();
-  const params = new URLSearchParams(queryString);
-  const queryPlan = params.get('plan');
-  const queryDeviceId = params.get('device_id') ?? '';
-
-  const initialPlan: PlanId =
-    queryPlan === '6_months' || queryPlan === '1_year' || queryPlan === 'church_1_year'
-      ? queryPlan
-      : '1_year';
-
-  const [selectedPlan, setSelectedPlan] = useState<PlanId>(initialPlan);
+  const initialCheckoutParams = parseCheckoutParams(queryString);
+  const [selectedPlan, setSelectedPlan] = useState<PlanId>(
+    initialCheckoutParams.plan ?? '1_year',
+  );
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [deviceId, setDeviceId] = useState(queryDeviceId);
+  const [deviceId, setDeviceId] = useState(
+    initialCheckoutParams.deviceId ?? '',
+  );
+  const [isDeviceIdLocked, setIsDeviceIdLocked] = useState(
+    initialCheckoutParams.deviceId !== null,
+  );
   const [transactionRef, setTransactionRef] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const checkoutParams = parseCheckoutParams(queryString);
+    setSelectedPlan(checkoutParams.plan ?? '1_year');
+    setDeviceId(checkoutParams.deviceId ?? '');
+    setIsDeviceIdLocked(checkoutParams.deviceId !== null);
+  }, [queryString]);
 
   const plan = PLAN_MAP[selectedPlan];
 
@@ -291,18 +298,43 @@ export function BuyPage({ queryString, onNavigate }: BuyPageProps) {
               />
             </label>
 
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-[#111827]">
-                Device ID (Si lazima)
-              </span>
+            <div className="block space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="device-id"
+                  className="text-sm font-medium text-[#111827]"
+                >
+                  Device ID (Si lazima)
+                </label>
+                {isDeviceIdLocked && (
+                  <button
+                    type="button"
+                    onClick={() => setIsDeviceIdLocked(false)}
+                    className="text-xs font-medium text-[#1B365D] hover:underline"
+                  >
+                    Badilisha
+                  </button>
+                )}
+              </div>
               <input
+                id="device-id"
                 type="text"
                 value={deviceId}
                 onChange={(e) => setDeviceId(e.target.value.toUpperCase())}
                 placeholder="DEV-XXXX-XXXX"
+                readOnly={isDeviceIdLocked}
                 className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D1D5DB] bg-white text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#1B365D] focus:outline-none font-mono"
               />
-            </label>
+              {isDeviceIdLocked && (
+                <p
+                  role="status"
+                  className="flex items-center gap-1 text-xs text-green-700"
+                >
+                  <span aria-hidden="true">✓</span>
+                  Imetambuliwa kiotomatiki kutoka kwenye app
+                </p>
+              )}
+            </div>
 
             <label className="block space-y-1.5">
               <span className="text-sm font-medium text-[#111827]">
