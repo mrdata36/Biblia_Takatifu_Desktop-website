@@ -7,7 +7,7 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase-admin/firestore';
-import { apiErrorHandler } from './errorHandler';
+import { apiErrorHandler } from './errorHandler.js';
 
 const DEFAULT_SUPPORT_EMAIL = 'tzdatascientist36@gmail.com';
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
