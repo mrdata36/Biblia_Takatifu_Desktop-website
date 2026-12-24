@@ -11,6 +11,11 @@ import { apiErrorHandler } from './errorHandler.js';
 
 const DEFAULT_SUPPORT_EMAIL = 'tzdatascientist36@gmail.com';
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const PLAN_DEVICE_LIMITS: Record<string, number> = {
+  '6_months': 1,
+  '1_year': 1,
+  church_1_year: 4,
+};
 
 let cachedApp: App | null = null;
 let cachedDb: Firestore | null = null;
@@ -163,6 +168,10 @@ function normalizeDeviceId(raw: unknown): string | null {
   return cleaned;
 }
 
+function desktopDeviceId(deviceId: string): string {
+  return /^[a-f0-9]{64}$/i.test(deviceId) ? deviceId.toLowerCase() : deviceId;
+}
+
 function toIso(value: unknown): string | null {
   if (!value) return null;
   if (value instanceof Timestamp) return value.toDate().toISOString();
@@ -196,6 +205,101 @@ function signPayload(
   const message = Buffer.from(JSON.stringify(payload), 'utf8');
   const signature = crypto.sign(null, message, privateKey).toString('base64');
   return { payload, signature, algorithm: 'Ed25519' as const };
+}
+
+function signDesktopLicense(
+  privateKey: crypto.KeyObject,
+  licenseKey: string,
+  plan: string,
+  deviceId: string,
+  maxDevices: number,
+  expiresAt: Date,
+  status: 'active' | 'blocked' | 'expired' = 'active'
+): {
+  status: string;
+  signed_payload: string;
+  signature: string;
+  server_time: number;
+} {
+  const payload = JSON.stringify({
+    license_key: licenseKey,
+    device_id: desktopDeviceId(deviceId),
+    status,
+    plan,
+    max_devices: maxDevices,
+    expires_at: expiresAt.getTime(),
+    token_masked: `${licenseKey.slice(0, 8)}-****-${licenseKey.slice(-4)}`,
+  });
+  return {
+    status,
+    signed_payload: payload,
+    signature: crypto
+      .sign(null, Buffer.from(payload, 'utf8'), privateKey)
+      .toString('base64'),
+    server_time: Date.now(),
+  };
+}
+
+function verifyDesktopLicense(
+  signedPayload: unknown,
+  signature: unknown,
+  privateKey: crypto.KeyObject
+): Record<string, unknown> | null {
+  if (
+    typeof signedPayload !== 'string' ||
+    signedPayload.length > 16_384 ||
+    typeof signature !== 'string' ||
+    signature.length > 256
+  ) {
+    return null;
+  }
+  const signatureBytes = Buffer.from(signature, 'base64');
+  if (
+    signatureBytes.length !== 64 ||
+    signatureBytes.toString('base64') !== signature ||
+    !crypto.verify(
+      null,
+      Buffer.from(signedPayload, 'utf8'),
+      crypto.createPublicKey(privateKey),
+      signatureBytes
+    )
+  ) {
+    return null;
+  }
+  try {
+    const payload: unknown = JSON.parse(signedPayload);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return null;
+    }
+    const record = payload as Record<string, unknown>;
+    if (
+      !normalizeToken(record.license_key) ||
+      typeof record.device_id !== 'string' ||
+      !normalizeDeviceId(record.device_id) ||
+      record.status !== 'active' ||
+      typeof record.plan !== 'string' ||
+      !Object.hasOwn(PLAN_DEVICE_LIMITS, record.plan) ||
+      record.max_devices !== PLAN_DEVICE_LIMITS[record.plan] ||
+      typeof record.expires_at !== 'number' ||
+      !Number.isSafeInteger(record.expires_at) ||
+      record.expires_at < 0
+    ) {
+      return null;
+    }
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+function validDate(value: unknown): Date | null {
+  const date =
+    value instanceof Timestamp
+      ? value.toDate()
+      : typeof value === 'string'
+        ? new Date(value)
+        : null;
+  return date && Number.isFinite(date.getTime()) ? date : null;
 }
 
 async function getSupportEmail(db: Firestore): Promise<string> {
@@ -236,21 +340,39 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 });
 
 // Health endpoint (booleans & safe status codes only, zero secrets exposed)
-app.get('/api/health', (_req: Request, res: Response) => {
-  const fb = parseServiceAccountWithStatus();
-  const sk = getSigningKeysWithStatus();
-  res.json({
-    ok: true,
-    configured: {
-      firebase: Boolean(fb.account),
-      signingKey: Boolean(sk.keys),
-    },
-    status: {
-      firebase: fb.status,
-      signingKey: sk.status,
-    },
-  });
-});
+app.get(
+  '/api/health',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const fb = parseServiceAccountWithStatus();
+    const sk = getSigningKeysWithStatus();
+    let firestore = fb.account ? 'ok' : 'not_configured';
+    if (fb.account) {
+      try {
+        const db = getDb();
+        if (!db) {
+          firestore = 'not_configured';
+        } else {
+          await db.collection('licenses').limit(1).get();
+        }
+      } catch (error) {
+        firestore = 'unavailable';
+        console.error('Firestore health check failed:', error);
+      }
+    }
+    res.json({
+      ok: true,
+      configured: {
+        firebase: Boolean(fb.account),
+        signingKey: Boolean(sk.keys),
+      },
+      status: {
+        firebase: fb.status,
+        signingKey: sk.status,
+        firestore,
+      },
+    });
+  })
+);
 
 // Public Ed25519 verification key
 app.get('/api/license/public-key', (_req: Request, res: Response) => {
@@ -298,8 +420,10 @@ app.post(
           expiresAt: Timestamp.fromDate(expiresAt),
         });
         return {
+          status: 'trial',
+          server_time: now.getTime(),
           device_id: deviceId,
-          trial_started_at: now.toISOString(),
+          trial_started_at: now.getTime(),
           expires_at: expiresAt.toISOString(),
           expired: false,
           remaining_seconds: 86400,
@@ -318,8 +442,10 @@ app.post(
       );
 
       return {
+        status: expired ? 'expired' : 'trial',
+        server_time: now.getTime(),
         device_id: deviceId,
-        trial_started_at: startedIso,
+        trial_started_at: new Date(startedIso).getTime(),
         expires_at: expiresIso,
         expired,
         remaining_seconds: remainingSeconds,
@@ -379,20 +505,51 @@ app.post(
       const currentStatus = String(data.status ?? 'unused');
       const maxDevices = Number(data.maxDevices ?? 1);
       const durationDays = Number(data.durationDays ?? 365);
+      const plan = typeof data.plan === 'string' ? data.plan : '';
+      if (
+        !Object.hasOwn(PLAN_DEVICE_LIMITS, plan) ||
+        maxDevices !== PLAN_DEVICE_LIMITS[plan] ||
+        !Number.isSafeInteger(maxDevices) ||
+        !Number.isSafeInteger(durationDays) ||
+        durationDays < 1 ||
+        durationDays > 3650
+      ) {
+        console.error('License record has invalid activation fields:', {
+          plan,
+          maxDevices,
+          durationDays,
+          hasActivatedAt: data.activatedAt !== undefined,
+          hasExpiresAt: data.expiresAt !== undefined,
+        });
+        return {
+          status: 500,
+          body: {
+            error: 'Taarifa za leseni zimeharibika. Wasiliana na msaada.',
+            code: 'invalid_license_record',
+          },
+        };
+      }
       const bound: string[] = Array.isArray(data.boundDeviceIds)
         ? data.boundDeviceIds.filter((x: unknown): x is string => typeof x === 'string')
         : [];
       const existingExpiresIso = toIso(data.expiresAt);
+      const existingExpiresAt = validDate(data.expiresAt);
 
       if (
         currentStatus === 'active' &&
-        existingExpiresIso &&
-        now.getTime() >= new Date(existingExpiresIso).getTime()
+        data.expiresAt !== undefined &&
+        (!existingExpiresAt || now.getTime() >= existingExpiresAt.getTime())
       ) {
         tx.update(licRef, { status: 'expired' });
         return {
           status: 403,
-          body: { error: 'Muda wa License Key hii umeisha.', code: 'expired' },
+          body: {
+            status: 'expired',
+            reason: 'expired',
+            server_time: now.getTime(),
+            error: 'Muda wa License Key hii umeisha.',
+            code: 'expired',
+          },
         };
       }
 
@@ -400,6 +557,12 @@ app.post(
         return {
           status: 403,
           body: {
+            status: 'blocked',
+            reason:
+              data.blockReason === 'device_limit_exceeded'
+                ? 'device_limit_exceeded'
+                : 'license_blocked',
+            server_time: now.getTime(),
             error:
               data.blockReason === 'device_limit_exceeded'
                 ? blockLimitMessage
@@ -412,18 +575,39 @@ app.post(
       if (currentStatus === 'expired') {
         return {
           status: 403,
-          body: { error: 'Muda wa License Key hii umeisha.', code: 'expired' },
+          body: {
+            status: 'expired',
+            reason: 'expired',
+            server_time: now.getTime(),
+            error: 'Muda wa License Key hii umeisha.',
+            code: 'expired',
+          },
         };
       }
 
-      const activatedAtDate =
-        data.activatedAt instanceof Timestamp ? data.activatedAt.toDate() : now;
+      const activatedAtDate = validDate(data.activatedAt) ?? now;
+      if (data.activatedAt !== undefined && !validDate(data.activatedAt)) {
+        console.error('License record has an invalid activation timestamp.');
+        return {
+          status: 500,
+          body: {
+            error: 'Taarifa za leseni zimeharibika. Wasiliana na msaada.',
+            code: 'invalid_license_record',
+          },
+        };
+      }
       const expiresAtDate =
-        data.expiresAt instanceof Timestamp
-          ? data.expiresAt.toDate()
-          : new Date(now.getTime() + durationDays * 86400_000);
+        existingExpiresAt ?? new Date(now.getTime() + durationDays * 86400_000);
 
       if (bound.includes(deviceId)) {
+        const desktopLicense = signDesktopLicense(
+          keys.privateKey,
+          token,
+          plan,
+          deviceId,
+          maxDevices,
+          expiresAtDate,
+        );
         const signed = signPayload(keys.privateKey, {
           license_key: token,
           plan: String(data.plan),
@@ -437,6 +621,7 @@ app.post(
         return {
           status: 200,
           body: {
+            ...desktopLicense,
             valid: true,
             already_bound: true,
             license: {
@@ -460,7 +645,13 @@ app.post(
         });
         return {
           status: 403,
-          body: { error: blockLimitMessage, code: 'device_limit_exceeded' },
+          body: {
+            status: 'blocked',
+            reason: 'device_limit_exceeded',
+            server_time: now.getTime(),
+            error: blockLimitMessage,
+            code: 'device_limit_exceeded',
+          },
         };
       }
 
@@ -482,10 +673,19 @@ app.post(
         issued_at: now.toISOString(),
         status: 'active',
       });
+      const desktopLicense = signDesktopLicense(
+        keys.privateKey,
+        token,
+        plan,
+        deviceId,
+        maxDevices,
+        expiresAtDate,
+      );
 
       return {
         status: 200,
         body: {
+          ...desktopLicense,
           valid: true,
           already_bound: false,
           license: {
@@ -517,6 +717,138 @@ app.post(
         error:
           'Server haijakamilika: weka FIREBASE_SERVICE_ACCOUNT_JSON na ED25519_PRIVATE_KEY kwenye Vercel Environment Variables.',
         code: 'not_configured',
+      });
+      return;
+    }
+
+    if (req.body?.signed_payload !== undefined) {
+      const desktopLicense = verifyDesktopLicense(
+        req.body.signed_payload,
+        req.body.signature,
+        keys.privateKey
+      );
+      const deviceId = normalizeDeviceId(req.body?.device_id);
+      if (
+        !desktopLicense ||
+        typeof desktopLicense.license_key !== 'string' ||
+        typeof desktopLicense.device_id !== 'string' ||
+        !deviceId ||
+        desktopDeviceId(desktopLicense.device_id) !== desktopDeviceId(deviceId)
+      ) {
+        res.status(400).json({
+          error: 'Saini ya leseni au Device ID si sahihi.',
+          code: 'invalid_signed_license',
+        });
+        return;
+      }
+
+      const token = normalizeToken(desktopLicense.license_key);
+      if (!token) {
+        res.status(400).json({
+          error: 'License Key si sahihi.',
+          code: 'invalid_signed_license',
+        });
+        return;
+      }
+      const snap = await db.collection('licenses').doc(token).get();
+      if (!snap.exists) {
+        res.status(404).json({
+          error: 'License Key haijapatikana.',
+          code: 'not_found',
+        });
+        return;
+      }
+
+      const data = snap.data()!;
+      const serverNow = Date.now();
+      const status = String(data.status ?? 'unused');
+      const expiresAt = validDate(data.expiresAt);
+      const bound: string[] = Array.isArray(data.boundDeviceIds)
+        ? data.boundDeviceIds.filter(
+            (value: unknown): value is string => typeof value === 'string'
+          )
+        : [];
+      if (status === 'blocked') {
+        res.status(403).json({
+          status: 'blocked',
+          reason: String(data.blockReason ?? 'license_blocked'),
+          server_time: serverNow,
+          error: 'License hii imefungwa.',
+          code: 'blocked',
+        });
+        return;
+      }
+      if (status !== 'active' || !bound.includes(deviceId)) {
+        res.status(403).json({
+          error:
+            status !== 'active'
+              ? 'License Key hii haijaanzishwa bado.'
+              : 'Kifaa hiki hakijasajiliwa na License Key hii.',
+          code: status !== 'active' ? 'not_activated' : 'device_not_bound',
+        });
+        return;
+      }
+      if (!expiresAt || serverNow >= expiresAt.getTime()) {
+        await snap.ref.update({ status: 'expired' });
+        res.status(403).json({
+          status: 'expired',
+          reason: 'expired',
+          server_time: serverNow,
+          error: 'Muda wa License Key hii umeisha.',
+          code: 'expired',
+        });
+        return;
+      }
+
+      const plan = typeof data.plan === 'string' ? data.plan : '';
+      const maxDevices = Number(data.maxDevices ?? 1);
+      if (
+        !Object.hasOwn(PLAN_DEVICE_LIMITS, plan) ||
+        maxDevices !== PLAN_DEVICE_LIMITS[plan]
+      ) {
+        console.error('License record has invalid verification fields:', {
+          plan,
+          maxDevices,
+          hasExpiresAt: data.expiresAt !== undefined,
+        });
+        res.status(500).json({
+          error: 'Taarifa za leseni zimeharibika. Wasiliana na msaada.',
+          code: 'invalid_license_record',
+        });
+        return;
+      }
+      const activatedAt = validDate(data.activatedAt) ?? new Date(serverNow);
+      const desktopResponse = signDesktopLicense(
+        keys.privateKey,
+        token,
+        plan,
+        deviceId,
+        maxDevices,
+        expiresAt
+      );
+      const offlineToken = signPayload(keys.privateKey, {
+        license_key: token,
+        plan,
+        device_id: deviceId,
+        max_devices: maxDevices,
+        activated_at: activatedAt.toISOString(),
+        expires_at: expiresAt.toISOString(),
+        issued_at: new Date(serverNow).toISOString(),
+        status: 'active',
+      });
+      res.json({
+        ...desktopResponse,
+        valid: true,
+        license: {
+          license_key: token,
+          plan,
+          status: 'active',
+          max_devices: maxDevices,
+          bound_devices: bound.length,
+          activated_at: activatedAt.toISOString(),
+          expires_at: expiresAt.toISOString(),
+        },
+        offline_token: offlineToken,
       });
       return;
     }
