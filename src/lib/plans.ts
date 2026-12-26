@@ -1,5 +1,5 @@
 export type PlanId = '6_months' | '1_year' | 'church_1_year';
-export type PlatformId = 'windows' | 'linux_appimage' | 'linux_deb' | 'macos';
+export type PlatformId = 'windows' | 'linux_appimage' | 'linux_deb' | 'linux_rpm' | 'macos';
 
 export interface PlanInfo {
   id: PlanId;
@@ -72,6 +72,7 @@ export const PLATFORM_LABELS: Record<PlatformId, { label: string; ext: string; o
   windows: { label: 'Windows', ext: '.exe', os: 'Windows 10 / 11 (64-bit)' },
   linux_appimage: { label: 'Linux AppImage', ext: '.AppImage', os: 'Linux (Universal AppImage)' },
   linux_deb: { label: 'Linux DEB', ext: '.deb', os: 'Ubuntu / Debian / Mint' },
+  linux_rpm: { label: 'Linux RPM', ext: '.rpm', os: 'Fedora / Red Hat' },
   macos: { label: 'macOS', ext: '.dmg', os: 'macOS (Apple Silicon / Intel)' },
 };
 

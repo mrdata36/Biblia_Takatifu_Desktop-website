@@ -21,10 +21,12 @@ const DESK_IMAGE = '/src/assets/images/study_desk_editorial_1797703503330.jpg';
 
 export function HomePage({ onNavigate }: HomePageProps) {
   const { settings } = useFirebase();
+  const [linuxDownloadMenuOpen, setLinuxDownloadMenuOpen] = useState(false);
   const [byPlatform, setByPlatform] = useState<Record<PlatformId, ReleaseDoc | null>>({
     windows: null,
     linux_appimage: null,
     linux_deb: null,
+    linux_rpm: null,
     macos: null,
   });
   const [totalDownloads, setTotalDownloads] = useState(0);
@@ -64,8 +66,9 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const windowsRelease = byPlatform.windows;
   const linuxAppImage = byPlatform.linux_appimage;
   const linuxDeb = byPlatform.linux_deb;
+  const linuxRpm = byPlatform.linux_rpm;
   const macosRelease = byPlatform.macos;
-  const primaryLinux = linuxAppImage ?? linuxDeb;
+  const primaryLinux = linuxAppImage ?? linuxDeb ?? linuxRpm;
   const businessName = settings.businessName?.trim() || 'Mr. Data Tech';
   const isWindows = detectedOs === 'windows';
   const isLinux = detectedOs === 'linux';
@@ -290,7 +293,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   />
                 </div>
                 <p className="text-xs text-[#4B5563]">
-                  Ubuntu / Debian / Mint · .AppImage / .deb
+                  Fedora / Red Hat · Ubuntu / Debian / Mint · .AppImage / .deb / .rpm
                 </p>
 
                 {loading ? (
@@ -307,7 +310,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       {formatDate(primaryLinux.createdAt)} ·{' '}
                       {(
                         (linuxAppImage?.downloadCount ?? 0) +
-                        (linuxDeb?.downloadCount ?? 0)
+                        (linuxDeb?.downloadCount ?? 0) +
+                        (linuxRpm?.downloadCount ?? 0)
                       ).toLocaleString('en-US')}{' '}
                       upakuaji
                     </p>
@@ -325,40 +329,81 @@ export function HomePage({ onNavigate }: HomePageProps) {
               </div>
 
               {primaryLinux ? (
-                <div className="flex flex-col gap-2">
-                  {linuxAppImage && (
-                    <a
-                      href={linuxAppImage.downloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white rounded-md transition-colors whitespace-nowrap ${
-                        isLinux
-                          ? 'bg-[#15803D] hover:bg-[#166534]'
-                          : 'bg-[#1B365D] hover:bg-[#142A49]'
-                      }`}
+                <div
+                  className="relative"
+                  onMouseEnter={() => setLinuxDownloadMenuOpen(true)}
+                  onMouseLeave={() => setLinuxDownloadMenuOpen(false)}
+                  onBlur={(event) => {
+                    if (
+                      !(event.relatedTarget instanceof Node) ||
+                      !event.currentTarget.contains(event.relatedTarget)
+                    ) {
+                      setLinuxDownloadMenuOpen(false);
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      setLinuxDownloadMenuOpen(false);
+                    }
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={linuxDownloadMenuOpen}
+                    onClick={() => setLinuxDownloadMenuOpen(true)}
+                    className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white rounded-md transition-colors whitespace-nowrap ${
+                      isLinux
+                        ? 'bg-[#15803D] hover:bg-[#166534]'
+                        : 'bg-[#1B365D] hover:bg-[#142A49]'
+                    }`}
+                  >
+                    <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
+                    <span>Pakua Linux installer · Chagua distro</span>
+                  </button>
+                  {linuxDownloadMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Chagua Linux distro au installer"
+                      className="absolute bottom-full left-0 z-30 mb-2 w-full rounded-md border border-[#D1D5DB] bg-white p-2 shadow-lg"
                     >
-                      <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
-                      <span>Pakua (.AppImage)</span>
-                    </a>
-                  )}
-                  {linuxDeb && (
-                    <a
-                      href={linuxDeb.downloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
-                        linuxAppImage
-                          ? isLinux
-                            ? 'border border-[#86EFAC] bg-white text-[#166534] hover:bg-[#DCFCE7]'
-                            : 'border border-[#E4E6E8] bg-white text-[#111827] hover:bg-[#F3F4F6]'
-                          : isLinux
-                            ? 'text-white bg-[#15803D] hover:bg-[#166534]'
-                            : 'text-white bg-[#1B365D] hover:bg-[#142A49]'
-                      }`}
-                    >
-                      <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
-                      <span>Pakua (.deb)</span>
-                    </a>
+                      {linuxAppImage && (
+                        <a
+                          role="menuitem"
+                          href={linuxAppImage.downloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setLinuxDownloadMenuOpen(false)}
+                          className="block rounded px-3 py-2.5 text-sm text-[#111827] hover:bg-[#F3F4F6] focus:bg-[#F3F4F6] focus:outline-none"
+                        >
+                          Linux yoyote · AppImage
+                        </a>
+                      )}
+                      {linuxDeb && (
+                        <a
+                          role="menuitem"
+                          href={linuxDeb.downloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setLinuxDownloadMenuOpen(false)}
+                          className="block rounded px-3 py-2.5 text-sm text-[#111827] hover:bg-[#F3F4F6] focus:bg-[#F3F4F6] focus:outline-none"
+                        >
+                          Ubuntu / Debian / Mint · .deb
+                        </a>
+                      )}
+                      {linuxRpm && (
+                        <a
+                          role="menuitem"
+                          href={linuxRpm.downloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setLinuxDownloadMenuOpen(false)}
+                          className="block rounded px-3 py-2.5 text-sm text-[#111827] hover:bg-[#F3F4F6] focus:bg-[#F3F4F6] focus:outline-none"
+                        >
+                          Fedora / Red Hat · .rpm
+                        </a>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : (

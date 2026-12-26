@@ -359,6 +359,7 @@ export async function fetchLatestReleases(): Promise<{
       windows: null,
       linux_appimage: null,
       linux_deb: null,
+      linux_rpm: null,
       macos: null,
     };
 

@@ -17,8 +17,8 @@ service firebase.storage {
     match /installers/{platform}/{version}/{fileName} {
       allow read: if true;
       allow write: if isAdmin()
-        && platform in ['windows', 'linux_appimage', 'linux_deb', 'macos']
-        && fileName.matches('.*\\.(exe|AppImage|appimage|deb|dmg)$')
+        && platform in ['windows', 'linux_appimage', 'linux_deb', 'linux_rpm', 'macos']
+        && fileName.matches('.*\\.(exe|AppImage|appimage|deb|rpm|dmg)$')
         && request.resource.size > 0
         && request.resource.size <= 314572800;
       allow delete: if isAdmin();

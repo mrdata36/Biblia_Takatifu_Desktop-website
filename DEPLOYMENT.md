@@ -39,4 +39,4 @@ This deploys:
 1. Visit `/admin` and sign in.
 2. Open **Mipangilio (Settings)** and fill in your M-Pesa, Mixx by Yas, Airtel Money, Lipa Namba, WhatsApp, Support Phone, and Support Email.
 3. Click **Hifadhi Mipangilio** — `/buy`, `/order`, and the Footer update live immediately without editing code or `.env`.
-4. Open **Matoleo (Releases)** and either paste a direct URL (e.g., GitHub Releases `.exe` / `.AppImage` / `.deb` / `.dmg`, works on Free Spark plan) or upload directly to Firebase Storage (requires Blaze plan).
+4. Open **Matoleo (Releases)** and either paste a direct URL (e.g., GitHub Releases `.exe` / `.AppImage` / `.deb` / `.rpm` / `.dmg`, works on Free Spark plan) or upload directly to Firebase Storage (requires Blaze plan).

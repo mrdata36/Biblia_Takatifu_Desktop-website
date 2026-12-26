@@ -224,6 +224,7 @@ export function ReleasesPanel({ onMutated }: ReleasesPanelProps) {
               <option value="windows">Windows (.exe)</option>
               <option value="linux_appimage">Linux AppImage (.AppImage)</option>
               <option value="linux_deb">Linux DEB (.deb)</option>
+              <option value="linux_rpm">Linux RPM (.rpm)</option>
               <option value="macos">macOS (.dmg)</option>
             </select>
           </label>

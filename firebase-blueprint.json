@@ -26,7 +26,7 @@
       "properties": {
         "platform": {
           "type": "string",
-          "enum": ["windows", "linux_appimage", "linux_deb", "macos"]
+          "enum": ["windows", "linux_appimage", "linux_deb", "linux_rpm", "macos"]
         },
         "version": {
           "type": "string",

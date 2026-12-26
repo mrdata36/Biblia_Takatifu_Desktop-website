@@ -51,7 +51,7 @@ service cloud.firestore {
         'platform', 'version', 'fileName', 'downloadUrl', 'storagePath',
         'fileSize', 'releaseNotes', 'isLatest', 'downloadCount', 'createdAt'
       ]) &&
-      data.platform in ['windows', 'linux_appimage', 'linux_deb', 'macos'] &&
+      data.platform in ['windows', 'linux_appimage', 'linux_deb', 'linux_rpm', 'macos'] &&
       data.version is string && data.version.size() >= 1 && data.version.size() <= 40 && data.version.matches('^[0-9A-Za-z._-]+$') &&
       data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
       data.downloadUrl is string && data.downloadUrl.size() >= 8 && data.downloadUrl.size() <= 1000 && data.downloadUrl.matches('^https?://.+') &&
