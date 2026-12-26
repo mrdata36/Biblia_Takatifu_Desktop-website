@@ -34,6 +34,7 @@ interface FirebaseContextValue {
   licenseStatus: LicenseStatusSettings;
   siteMetrics: SiteMetricsSummary;
   refreshSiteMetrics: () => Promise<void>;
+  recordVisitOnMount: () => Promise<void>;
 }
 
 const DEFAULT_SITE_METRICS: SiteMetricsSummary = buildLocalSiteMetricsSummary();
@@ -48,6 +49,7 @@ const FirebaseContext = createContext<FirebaseContextValue>({
   licenseStatus: DEFAULT_LICENSE_STATUS,
   siteMetrics: DEFAULT_SITE_METRICS,
   refreshSiteMetrics: async () => {},
+  recordVisitOnMount: async () => {},
 });
 
 export function FirebaseProvider({ children }: { children: ReactNode }) {
@@ -70,13 +72,11 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     setSiteMetrics(next);
   }, []);
 
-  // Log a single visit per browser session (sessionStorage `mrdata_visit_logged`)
-  useEffect(() => {
+  const recordVisitOnMount = useCallback(async () => {
     if (visitLoggedRef.current) return;
     visitLoggedRef.current = true;
-    void recordSiteVisitOnce().then((next) => {
-      setSiteMetrics(next);
-    });
+    const next = await recordSiteVisitOnce();
+    setSiteMetrics(next);
   }, []);
 
   useEffect(() => {
@@ -105,7 +105,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
     const unsubSiteMetrics = subscribeSiteMetrics((next) => {
       setSiteMetrics((prev) => {
-        if (next.source === 'local' && prev.source === 'api') {
+        if (next.source === 'local' && prev.source !== 'local') {
           return prev;
         }
         return next;
@@ -150,6 +150,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         licenseStatus,
         siteMetrics,
         refreshSiteMetrics,
+        recordVisitOnMount,
       }}
     >
       {children}

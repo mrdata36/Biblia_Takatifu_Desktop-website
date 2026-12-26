@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SiteFooter } from './components/SiteFooter';
 import { SiteHeader } from './components/SiteHeader';
+import { useFirebase } from './context/FirebaseContext';
 import { AdminPage } from './pages/AdminPage';
 import { BuyPage } from './pages/BuyPage';
 import { HomePage } from './pages/HomePage';
@@ -19,7 +20,12 @@ function getCurrentRoute(): RouteState {
 }
 
 export default function App() {
+  const { recordVisitOnMount } = useFirebase();
   const [route, setRoute] = useState<RouteState>(getCurrentRoute);
+
+  useEffect(() => {
+    void recordVisitOnMount();
+  }, [recordVisitOnMount]);
 
   useEffect(() => {
     const onPopState = () => setRoute(getCurrentRoute());

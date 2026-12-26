@@ -856,18 +856,23 @@ export async function fetchSiteMetricsSummary(): Promise<SiteMetricsSummary> {
       });
       return parsed;
     }
-  } catch {
-    // Fall through to Firestore / localStorage
+    const errBody = await res.json().catch(() => null);
+    console.warn(
+      `GET /api/metrics/summary returned ${res.status}:`,
+      errBody?.error ?? errBody?.code ?? res.statusText
+    );
+  } catch (err) {
+    console.warn('GET /api/metrics/summary network error:', err);
   }
 
-  // 2. Try Firestore public aggregate doc
+  // 2. Try Firestore public aggregate doc (`settings/site_metrics`)
   try {
     const snap = await getDoc(doc(db, 'settings', 'site_metrics'));
     if (snap.exists()) {
       return parseSiteMetricsDoc(snap.data() as Record<string, unknown>, 'firestore');
     }
-  } catch {
-    // Fall through to localStorage
+  } catch (err) {
+    console.warn('Firestore settings/site_metrics read failed:', err);
   }
 
   // 3. Honest localStorage fallback (starts at 0 real visits)
@@ -898,7 +903,7 @@ export function subscribeSiteMetrics(
 
 /**
  * Records one visit per browser session (`mrdata_visit_logged` in sessionStorage).
- * Immediately updates localStorage and attempts atomic backend sync via POST /api/metrics/visit.
+ * Immediately updates localStorage and syncs atomically via POST /api/metrics/visit.
  */
 export async function recordSiteVisitOnce(): Promise<SiteMetricsSummary> {
   const { isNewSessionVisit } = recordVisitLocal();
@@ -916,16 +921,37 @@ export async function recordSiteVisitOnce(): Promise<SiteMetricsSummary> {
     if (res.ok) {
       const data = (await res.json()) as Record<string, unknown>;
       const parsed = parseSiteMetricsDoc(data, 'api');
+      const nowIso = parsed.updatedAt ?? new Date().toISOString();
       writeLocalVisitorMetrics({
         totalVisitors: parsed.totalVisitors,
         todayVisitors: parsed.todayVisitors,
         todayDate: parsed.todayDate,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       });
-      return parsed;
+      writeLocalBaseline({
+        baseVisitors: parsed.baseVisitors,
+        baseActiveUsers: parsed.baseActiveUsers,
+        updatedAt: nowIso,
+      });
+      return { ...parsed, updatedAt: nowIso };
+    }
+    const errBody = await res.json().catch(() => null);
+    console.warn(
+      `POST /api/metrics/visit returned ${res.status}:`,
+      errBody?.error ?? errBody?.code ?? res.statusText
+    );
+  } catch (err) {
+    console.warn('POST /api/metrics/visit network error:', err);
+  }
+
+  // Fallback read of Firestore `settings/site_metrics` so activeUsersCount/totals stay accurate
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'site_metrics'));
+    if (snap.exists()) {
+      return parseSiteMetricsDoc(snap.data() as Record<string, unknown>, 'firestore');
     }
   } catch {
-    // Silent fallback to localStorage when backend API is unavailable in preview
+    // Keep localStorage fallback
   }
 
   return localSummary;

@@ -922,68 +922,126 @@ app.get(
   })
 );
 
+function classifyFirestoreMetricsError(err: unknown): {
+  status: number;
+  code: string;
+  message: string;
+} {
+  const errObj = err as { code?: unknown; message?: unknown } | null;
+  const rawCode = errObj?.code;
+  const rawMsg = typeof errObj?.message === 'string' ? errObj.message : '';
+
+  if (rawCode === 5 || rawCode === 'NOT_FOUND' || rawMsg.includes('NOT_FOUND')) {
+    return {
+      status: 503,
+      code: 'firestore_not_found',
+      message: 'Firestore database au document haijapatikana (NOT_FOUND). Kagua FIRESTORE_DATABASE_ID.',
+    };
+  }
+  if (
+    rawCode === 7 ||
+    rawCode === 'PERMISSION_DENIED' ||
+    rawMsg.includes('PERMISSION_DENIED')
+  ) {
+    return {
+      status: 503,
+      code: 'firestore_permission_denied',
+      message: 'Service Account haina ruhusa ya kusoma/kuandika Firestore.',
+    };
+  }
+  if (
+    rawCode === 14 ||
+    rawCode === 'UNAVAILABLE' ||
+    rawMsg.includes('UNAVAILABLE')
+  ) {
+    return {
+      status: 503,
+      code: 'firestore_unavailable',
+      message: 'Firestore haipatikani kwa sasa. Jaribu tena baadaye.',
+    };
+  }
+  return {
+    status: 500,
+    code: 'firestore_error',
+    message: 'Imeshindikana kusoma au kuhifadhi takwimu kwenye Firestore.',
+  };
+}
+
+async function countActiveUsers(
+  db: Firestore,
+  fallbackCount: number
+): Promise<number> {
+  try {
+    const [activeLicensesSnap, activeManualSnap] = await Promise.all([
+      db.collection('licenses').where('status', '==', 'active').count().get(),
+      db.collection('active_users').where('status', '==', 'active').count().get(),
+    ]);
+    return (
+      (activeLicensesSnap.data().count ?? 0) +
+      (activeManualSnap.data().count ?? 0)
+    );
+  } catch (err) {
+    console.warn(
+      'Could not aggregate active users count from licenses/active_users; falling back to settings/site_metrics.activeUsersCount:',
+      err
+    );
+    return fallbackCount;
+  }
+}
+
+function readSafeCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : 0;
+}
+
 // Public aggregate site visitor & active users summary (no PII / no device IDs)
 app.get(
   '/api/metrics/summary',
   asyncHandler(async (_req: Request, res: Response) => {
     const db = getDb();
     if (!db) {
+      console.error('GET /api/metrics/summary: Firestore is not configured.');
       res.status(503).json({
-        error: 'Firestore haijaunganishwa bado.',
+        error: 'Firestore haijaunganishwa bado (FIREBASE_SERVICE_ACCOUNT_JSON).',
         code: 'not_configured',
       });
       return;
     }
 
-    const todayDate = new Date().toISOString().slice(0, 10);
-    const metricsSnap = await db.collection('settings').doc('site_metrics').get();
-    const metricsData = metricsSnap.exists ? (metricsSnap.data() ?? {}) : {};
-
-    const savedDate = typeof metricsData.todayDate === 'string' ? metricsData.todayDate : todayDate;
-    const totalVisitors =
-      typeof metricsData.totalVisitors === 'number' && Number.isFinite(metricsData.totalVisitors)
-        ? Math.max(0, Math.floor(metricsData.totalVisitors))
-        : 0;
-    const todayVisitors =
-      savedDate === todayDate &&
-      typeof metricsData.todayVisitors === 'number' &&
-      Number.isFinite(metricsData.todayVisitors)
-        ? Math.max(0, Math.floor(metricsData.todayVisitors))
-        : 0;
-    const baseVisitors =
-      typeof metricsData.baseVisitors === 'number' && Number.isFinite(metricsData.baseVisitors)
-        ? Math.max(0, Math.floor(metricsData.baseVisitors))
-        : 0;
-    const baseActiveUsers =
-      typeof metricsData.baseActiveUsers === 'number' && Number.isFinite(metricsData.baseActiveUsers)
-        ? Math.max(0, Math.floor(metricsData.baseActiveUsers))
-        : 0;
-    const savedActiveCount =
-      typeof metricsData.activeUsersCount === 'number' && Number.isFinite(metricsData.activeUsersCount)
-        ? Math.max(0, Math.floor(metricsData.activeUsersCount))
-        : 0;
-
-    let trackedActive = savedActiveCount;
     try {
-      const [activeLicensesSnap, activeManualSnap] = await Promise.all([
-        db.collection('licenses').where('status', '==', 'active').count().get(),
-        db.collection('active_users').where('status', '==', 'active').count().get(),
-      ]);
-      trackedActive =
-        (activeLicensesSnap.data().count ?? 0) + (activeManualSnap.data().count ?? 0);
-    } catch {
-      // Keep savedActiveCount fallback if count aggregation isn't supported yet
-    }
+      const todayDate = new Date().toISOString().slice(0, 10);
+      const metricsSnap = await db.collection('settings').doc('site_metrics').get();
+      const metricsData = metricsSnap.exists ? (metricsSnap.data() ?? {}) : {};
 
-    res.json({
-      totalVisitors,
-      todayVisitors,
-      todayDate,
-      activeUsersCount: trackedActive,
-      baseVisitors,
-      baseActiveUsers,
-      updatedAt: toIso(metricsData.updatedAt),
-    });
+      const savedDate =
+        typeof metricsData.todayDate === 'string' ? metricsData.todayDate : todayDate;
+      const totalVisitors = readSafeCount(metricsData.totalVisitors);
+      const todayVisitors =
+        savedDate === todayDate ? readSafeCount(metricsData.todayVisitors) : 0;
+      const baseVisitors = readSafeCount(metricsData.baseVisitors);
+      const baseActiveUsers = readSafeCount(metricsData.baseActiveUsers);
+      const savedActiveCount = readSafeCount(metricsData.activeUsersCount);
+
+      const trackedActive = await countActiveUsers(db, savedActiveCount);
+
+      res.json({
+        totalVisitors,
+        todayVisitors,
+        todayDate,
+        activeUsersCount: trackedActive,
+        baseVisitors,
+        baseActiveUsers,
+        updatedAt: toIso(metricsData.updatedAt),
+      });
+    } catch (err) {
+      console.error('GET /api/metrics/summary failed:', err);
+      const classified = classifyFirestoreMetricsError(err);
+      res.status(classified.status).json({
+        error: classified.message,
+        code: classified.code,
+      });
+    }
   })
 );
 
@@ -993,66 +1051,67 @@ app.post(
   asyncHandler(async (_req: Request, res: Response) => {
     const db = getDb();
     if (!db) {
+      console.error('POST /api/metrics/visit: Firestore is not configured.');
       res.status(503).json({
-        error: 'Firestore haijaunganishwa bado.',
+        error: 'Firestore haijaunganishwa bado (FIREBASE_SERVICE_ACCOUNT_JSON).',
         code: 'not_configured',
       });
       return;
     }
 
-    const todayDate = new Date().toISOString().slice(0, 10);
-    const metricsRef = db.collection('settings').doc('site_metrics');
-    const updated = await db.runTransaction(async (tx) => {
-      const snap = await tx.get(metricsRef);
-      const data = snap.exists ? (snap.data() ?? {}) : {};
-      const prevTotal =
-        typeof data.totalVisitors === 'number' && Number.isFinite(data.totalVisitors)
-          ? Math.max(0, Math.floor(data.totalVisitors))
-          : 0;
-      const savedDate = typeof data.todayDate === 'string' ? data.todayDate : '';
-      const prevToday =
-        savedDate === todayDate &&
-        typeof data.todayVisitors === 'number' &&
-        Number.isFinite(data.todayVisitors)
-          ? Math.max(0, Math.floor(data.todayVisitors))
-          : 0;
-      const baseVisitors =
-        typeof data.baseVisitors === 'number' && Number.isFinite(data.baseVisitors)
-          ? Math.max(0, Math.floor(data.baseVisitors))
-          : 0;
-      const baseActiveUsers =
-        typeof data.baseActiveUsers === 'number' && Number.isFinite(data.baseActiveUsers)
-          ? Math.max(0, Math.floor(data.baseActiveUsers))
-          : 0;
-      const activeUsersCount =
-        typeof data.activeUsersCount === 'number' && Number.isFinite(data.activeUsersCount)
-          ? Math.max(0, Math.floor(data.activeUsersCount))
-          : 0;
+    try {
+      const todayDate = new Date().toISOString().slice(0, 10);
+      const nowIso = new Date().toISOString();
+      const metricsRef = db.collection('settings').doc('site_metrics');
 
-      const nextTotal = prevTotal + 1;
-      const nextToday = prevToday + 1;
+      const liveActiveFallback = await countActiveUsers(db, -1);
 
-      tx.set(metricsRef, {
-        totalVisitors: nextTotal,
-        todayVisitors: nextToday,
-        todayDate,
-        baseVisitors,
-        baseActiveUsers,
-        activeUsersCount,
-        updatedAt: FieldValue.serverTimestamp(),
+      const updated = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(metricsRef);
+        const data = snap.exists ? (snap.data() ?? {}) : {};
+        const prevTotal = readSafeCount(data.totalVisitors);
+        const savedDate = typeof data.todayDate === 'string' ? data.todayDate : '';
+        const prevToday =
+          savedDate === todayDate ? readSafeCount(data.todayVisitors) : 0;
+        const baseVisitors = readSafeCount(data.baseVisitors);
+        const baseActiveUsers = readSafeCount(data.baseActiveUsers);
+        const storedActiveCount = readSafeCount(data.activeUsersCount);
+        const activeUsersCount =
+          liveActiveFallback >= 0 ? liveActiveFallback : storedActiveCount;
+
+        const nextTotal = prevTotal + 1;
+        const nextToday = prevToday + 1;
+
+        tx.set(metricsRef, {
+          totalVisitors: nextTotal,
+          todayVisitors: nextToday,
+          todayDate,
+          baseVisitors,
+          baseActiveUsers,
+          activeUsersCount,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        return {
+          totalVisitors: nextTotal,
+          todayVisitors: nextToday,
+          todayDate,
+          baseVisitors,
+          baseActiveUsers,
+          activeUsersCount,
+          updatedAt: nowIso,
+        };
       });
 
-      return {
-        totalVisitors: nextTotal,
-        todayVisitors: nextToday,
-        todayDate,
-        baseVisitors,
-        baseActiveUsers,
-        activeUsersCount,
-      };
-    });
-
-    res.json(updated);
+      res.json(updated);
+    } catch (err) {
+      console.error('POST /api/metrics/visit failed:', err);
+      const classified = classifyFirestoreMetricsError(err);
+      res.status(classified.status).json({
+        error: classified.message,
+        code: classified.code,
+      });
+    }
   })
 );
 
