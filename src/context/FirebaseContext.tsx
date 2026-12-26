@@ -12,7 +12,6 @@ import { auth, isFirebaseConfigured, testConnection } from '../lib/firebase';
 import {
   DEFAULT_LICENSE_STATUS,
   EMPTY_SETTINGS,
-  buildLocalSiteMetricsSummary,
   checkIsAdminUser,
   fetchSiteMetricsSummary,
   recordSiteVisitOnce,
@@ -22,7 +21,11 @@ import {
   type LicenseStatusSettings,
   type PaymentAndContactSettings,
 } from '../lib/firestoreService';
-import type { SiteMetricsSummary } from '../lib/siteMetrics';
+import {
+  getUtcDateKey,
+  shouldAcceptMetricsUpdate,
+  type SiteMetricsSummary,
+} from '../lib/siteMetrics';
 
 interface FirebaseContextValue {
   user: User | null;
@@ -33,11 +36,21 @@ interface FirebaseContextValue {
   settingsLoaded: boolean;
   licenseStatus: LicenseStatusSettings;
   siteMetrics: SiteMetricsSummary;
+  siteMetricsLoaded: boolean;
   refreshSiteMetrics: () => Promise<void>;
   recordVisitOnMount: () => Promise<void>;
 }
 
-const DEFAULT_SITE_METRICS: SiteMetricsSummary = buildLocalSiteMetricsSummary();
+const EMPTY_SITE_METRICS: SiteMetricsSummary = {
+  totalVisitors: 0,
+  todayVisitors: 0,
+  todayDate: getUtcDateKey(),
+  activeUsersCount: 0,
+  baseVisitors: 0,
+  baseActiveUsers: 0,
+  source: 'local',
+  updatedAt: null,
+};
 
 const FirebaseContext = createContext<FirebaseContextValue>({
   user: null,
@@ -47,7 +60,8 @@ const FirebaseContext = createContext<FirebaseContextValue>({
   settings: EMPTY_SETTINGS,
   settingsLoaded: false,
   licenseStatus: DEFAULT_LICENSE_STATUS,
-  siteMetrics: DEFAULT_SITE_METRICS,
+  siteMetrics: EMPTY_SITE_METRICS,
+  siteMetricsLoaded: false,
   refreshSiteMetrics: async () => {},
   recordVisitOnMount: async () => {},
 });
@@ -62,22 +76,46 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatusSettings>(
     DEFAULT_LICENSE_STATUS
   );
-  const [siteMetrics, setSiteMetrics] = useState<SiteMetricsSummary>(
-    () => buildLocalSiteMetricsSummary()
-  );
+  const [siteMetrics, setSiteMetrics] = useState<SiteMetricsSummary>(EMPTY_SITE_METRICS);
+  const [siteMetricsLoaded, setSiteMetricsLoaded] = useState(false);
+  const siteMetricsRef = useRef<SiteMetricsSummary | null>(null);
   const visitLoggedRef = useRef(false);
+  const visitInFlightRef = useRef(false);
+
+  const applyMetrics = useCallback((next: SiteMetricsSummary) => {
+    if (
+      !shouldAcceptMetricsUpdate(
+        siteMetricsRef.current,
+        next,
+        visitInFlightRef.current
+      )
+    ) {
+      return;
+    }
+    siteMetricsRef.current = next;
+    setSiteMetrics(next);
+    setSiteMetricsLoaded(true);
+  }, []);
 
   const refreshSiteMetrics = useCallback(async () => {
     const next = await fetchSiteMetricsSummary();
+    siteMetricsRef.current = next;
     setSiteMetrics(next);
+    setSiteMetricsLoaded(true);
   }, []);
 
   const recordVisitOnMount = useCallback(async () => {
     if (visitLoggedRef.current) return;
     visitLoggedRef.current = true;
-    const next = await recordSiteVisitOnce();
-    setSiteMetrics(next);
-  }, []);
+    visitInFlightRef.current = true;
+    try {
+      const next = await recordSiteVisitOnce();
+      visitInFlightRef.current = false;
+      applyMetrics(next);
+    } finally {
+      visitInFlightRef.current = false;
+    }
+  }, [applyMetrics]);
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
@@ -104,12 +142,8 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     });
 
     const unsubSiteMetrics = subscribeSiteMetrics((next) => {
-      setSiteMetrics((prev) => {
-        if (next.source === 'local' && prev.source !== 'local') {
-          return prev;
-        }
-        return next;
-      });
+      if (!next) return;
+      applyMetrics(next);
     });
 
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -136,7 +170,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       unsubSiteMetrics();
       unsubAuth();
     };
-  }, []);
+  }, [applyMetrics]);
 
   return (
     <FirebaseContext.Provider
@@ -149,6 +183,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         settingsLoaded,
         licenseStatus,
         siteMetrics,
+        siteMetricsLoaded,
         refreshSiteMetrics,
         recordVisitOnMount,
       }}

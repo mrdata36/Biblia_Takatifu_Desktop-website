@@ -37,7 +37,9 @@ import {
 } from './licenseKeys';
 import { PLAN_MAP, type PlanId, type PlatformId } from './plans';
 import {
-  getLocalDateKey,
+  getUtcDateKey,
+  hasSessionVisitLogged,
+  markSessionVisitLogged,
   readLocalActiveUsers,
   readLocalBaseline,
   readLocalVisitorMetrics,
@@ -809,29 +811,21 @@ function parseSiteMetricsDoc(
   data: Record<string, unknown>,
   source: 'api' | 'firestore'
 ): SiteMetricsSummary {
-  const todayDate = getLocalDateKey();
+  const todayDate = getUtcDateKey();
   const savedDate = typeof data.todayDate === 'string' ? data.todayDate : todayDate;
-  const localVisitors = readLocalVisitorMetrics();
-  const localBaseline = readLocalBaseline();
   const totalVisitors = safeNonNegativeInt(data.totalVisitors);
   const todayVisitors =
     savedDate === todayDate ? safeNonNegativeInt(data.todayVisitors) : 0;
 
   return {
-    totalVisitors: Math.max(totalVisitors, 0),
-    todayVisitors: Math.max(todayVisitors, 0),
+    totalVisitors,
+    todayVisitors,
     todayDate,
     activeUsersCount: safeNonNegativeInt(data.activeUsersCount),
-    baseVisitors:
-      data.baseVisitors !== undefined
-        ? safeNonNegativeInt(data.baseVisitors)
-        : localBaseline.baseVisitors,
-    baseActiveUsers:
-      data.baseActiveUsers !== undefined
-        ? safeNonNegativeInt(data.baseActiveUsers)
-        : localBaseline.baseActiveUsers,
+    baseVisitors: safeNonNegativeInt(data.baseVisitors),
+    baseActiveUsers: safeNonNegativeInt(data.baseActiveUsers),
     source,
-    updatedAt: formatTimestamp(data.updatedAt) ?? localVisitors.updatedAt,
+    updatedAt: formatTimestamp(data.updatedAt),
   };
 }
 
@@ -876,41 +870,37 @@ export async function fetchSiteMetricsSummary(): Promise<SiteMetricsSummary> {
     console.warn('Firestore settings/site_metrics read failed:', err);
   }
 
-  // 3. Honest localStorage fallback (starts at 0 real visits)
+  // 3. Honest localStorage fallback only when both API and Firestore are unavailable
   return buildLocalSiteMetricsSummary();
 }
 
 export function subscribeSiteMetrics(
-  onData: (summary: SiteMetricsSummary) => void
+  onData: (summary: SiteMetricsSummary | null) => void
 ): Unsubscribe {
-  onData(buildLocalSiteMetricsSummary());
-
   const refDoc = doc(db, 'settings', 'site_metrics');
   return onSnapshot(
     refDoc,
     (snap) => {
       if (!snap.exists()) {
-        onData(buildLocalSiteMetricsSummary());
+        onData(null);
         return;
       }
       onData(parseSiteMetricsDoc(snap.data() as Record<string, unknown>, 'firestore'));
     },
     () => {
-      // Fail gracefully to localStorage if rules aren't deployed or Firestore returns NOT_FOUND
-      onData(buildLocalSiteMetricsSummary());
+      // Do not overwrite live state with stale localStorage on listener errors
+      onData(null);
     }
   );
 }
 
 /**
  * Records one visit per browser session (`mrdata_visit_logged` in sessionStorage).
- * Immediately updates localStorage and syncs atomically via POST /api/metrics/visit.
+ * Does NOT optimistically mutate counts before the server responds, preventing
+ * counter flicker/drops when Firestore returns authoritative totals.
  */
 export async function recordSiteVisitOnce(): Promise<SiteMetricsSummary> {
-  const { isNewSessionVisit } = recordVisitLocal();
-  const localSummary = buildLocalSiteMetricsSummary();
-
-  if (!isNewSessionVisit) {
+  if (hasSessionVisitLogged()) {
     return fetchSiteMetricsSummary();
   }
 
@@ -923,6 +913,7 @@ export async function recordSiteVisitOnce(): Promise<SiteMetricsSummary> {
       const data = (await res.json()) as Record<string, unknown>;
       const parsed = parseSiteMetricsDoc(data, 'api');
       const nowIso = parsed.updatedAt ?? new Date().toISOString();
+      markSessionVisitLogged();
       writeLocalVisitorMetrics({
         totalVisitors: parsed.totalVisitors,
         todayVisitors: parsed.todayVisitors,
@@ -945,17 +936,19 @@ export async function recordSiteVisitOnce(): Promise<SiteMetricsSummary> {
     console.warn('POST /api/metrics/visit network error:', err);
   }
 
-  // Fallback read of Firestore `settings/site_metrics` so activeUsersCount/totals stay accurate
+  // Fallback read of live Firestore `settings/site_metrics` without inflating counts
   try {
     const snap = await getDoc(doc(db, 'settings', 'site_metrics'));
     if (snap.exists()) {
       return parseSiteMetricsDoc(snap.data() as Record<string, unknown>, 'firestore');
     }
   } catch {
-    // Keep localStorage fallback
+    // Both API and Firestore unavailable — fall back to local tracking below
   }
 
-  return localSummary;
+  // Offline/preview-only fallback when neither API nor Firestore is reachable
+  recordVisitLocal();
+  return buildLocalSiteMetricsSummary();
 }
 
 export async function saveSiteMetricsBaselineAdmin(input: {
@@ -977,7 +970,7 @@ export async function saveSiteMetricsBaselineAdmin(input: {
     const existingSnap = await getDoc(doc(db, 'settings', 'site_metrics'));
     const existing = existingSnap.exists() ? (existingSnap.data() as Record<string, unknown>) : {};
     const localVisitors = readLocalVisitorMetrics();
-    const todayDate = getLocalDateKey();
+    const todayDate = getUtcDateKey();
 
     await setDoc(doc(db, 'settings', 'site_metrics'), {
       totalVisitors:
@@ -1012,7 +1005,7 @@ export async function syncActiveUsersCountAdmin(activeUsersCount: number): Promi
     const existing = existingSnap.exists() ? (existingSnap.data() as Record<string, unknown>) : {};
     const localVisitors = readLocalVisitorMetrics();
     const localBaseline = readLocalBaseline();
-    const todayDate = getLocalDateKey();
+    const todayDate = getUtcDateKey();
 
     await setDoc(refDoc, {
       totalVisitors:

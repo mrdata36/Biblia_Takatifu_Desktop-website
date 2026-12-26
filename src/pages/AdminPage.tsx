@@ -52,6 +52,7 @@ export function AdminPage() {
     isAdmin,
     adminCheckLoading,
     siteMetrics,
+    siteMetricsLoaded,
     refreshSiteMetrics,
   } = useFirebase();
   const [section, setSection] = useState<AdminSection>('overview');
@@ -321,33 +322,39 @@ export function AdminPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="p-5 rounded-lg border border-[#BFDBFE] bg-[#F8FAFC] space-y-1">
                   <p className="text-xs font-medium text-[#1E3A8A]">Total Visitors</p>
-                  <p className="font-mono text-2xl font-semibold text-[#111827] tabular-nums">
-                    {totalVisitorsDisplay.toLocaleString('en-US')}
+                  <p className={`font-mono text-2xl font-semibold tabular-nums ${siteMetricsLoaded ? 'text-[#111827]' : 'text-[#9CA3AF]'}`}>
+                    {siteMetricsLoaded ? totalVisitorsDisplay.toLocaleString('en-US') : '—'}
                   </p>
                   <p className="text-[11px] text-[#6B7280]">
-                    {siteMetrics.baseVisitors > 0
-                      ? `Kuanzia: ${siteMetrics.baseVisitors.toLocaleString('en-US')} + ${siteMetrics.totalVisitors.toLocaleString('en-US')} waliorekodiwa`
-                      : `Chanzo: ${siteMetrics.source === 'api' ? 'Backend API' : siteMetrics.source === 'firestore' ? 'Firestore' : 'localStorage'}`}
+                    {!siteMetricsLoaded
+                      ? 'Inapakia takwimu...'
+                      : siteMetrics.baseVisitors > 0
+                        ? `Kuanzia: ${siteMetrics.baseVisitors.toLocaleString('en-US')} + ${siteMetrics.totalVisitors.toLocaleString('en-US')} waliorekodiwa`
+                        : `Chanzo: ${siteMetrics.source === 'api' ? 'Backend API' : siteMetrics.source === 'firestore' ? 'Firestore' : 'localStorage'}`}
                   </p>
                 </div>
                 <div className="p-5 rounded-lg border border-[#BFDBFE] bg-[#F8FAFC] space-y-1">
                   <p className="text-xs font-medium text-[#1E3A8A]">Today&apos;s Visitors</p>
-                  <p className="font-mono text-2xl font-semibold text-[#111827] tabular-nums">
-                    {siteMetrics.todayVisitors.toLocaleString('en-US')}
+                  <p className={`font-mono text-2xl font-semibold tabular-nums ${siteMetricsLoaded ? 'text-[#111827]' : 'text-[#9CA3AF]'}`}>
+                    {siteMetricsLoaded ? siteMetrics.todayVisitors.toLocaleString('en-US') : '—'}
                   </p>
                   <p className="text-[11px] text-[#6B7280] tabular-nums">
-                    Tarehe: {siteMetrics.todayDate}
+                    {siteMetricsLoaded ? `Tarehe: ${siteMetrics.todayDate}` : 'Inapakia takwimu...'}
                   </p>
                 </div>
                 <div className="p-5 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] space-y-1">
                   <p className="text-xs font-medium text-[#166534]">Active Users</p>
-                  <p className="font-mono text-2xl font-semibold text-[#111827] tabular-nums">
-                    {totalActiveUsersDisplay.toLocaleString('en-US')}
+                  <p className={`font-mono text-2xl font-semibold tabular-nums ${siteMetricsLoaded && !activeUsersLoading ? 'text-[#111827]' : 'text-[#9CA3AF]'}`}>
+                    {siteMetricsLoaded && !activeUsersLoading
+                      ? totalActiveUsersDisplay.toLocaleString('en-US')
+                      : '—'}
                   </p>
                   <p className="text-[11px] text-[#4B5563]">
-                    {siteMetrics.baseActiveUsers > 0
-                      ? `Kuanzia: ${siteMetrics.baseActiveUsers.toLocaleString('en-US')} + ${trackedActiveUsersCount.toLocaleString('en-US')} hai`
-                      : 'Leseni hai + Temp Master Key + Trial'}
+                    {!siteMetricsLoaded || activeUsersLoading
+                      ? 'Inapakia watumiaji hai...'
+                      : siteMetrics.baseActiveUsers > 0
+                        ? `Kuanzia: ${siteMetrics.baseActiveUsers.toLocaleString('en-US')} + ${trackedActiveUsersCount.toLocaleString('en-US')} hai`
+                        : 'Leseni hai + Temp Master Key + Trial'}
                   </p>
                 </div>
               </div>

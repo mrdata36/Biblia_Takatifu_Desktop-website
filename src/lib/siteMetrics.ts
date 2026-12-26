@@ -59,9 +59,82 @@ export function getLocalDateKey(now: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * UTC date key (YYYY-MM-DD) matching the server API (`api/index.ts`)
+ * so `todayVisitors` does not reset to 0 across client timezones.
+ */
+export function getUtcDateKey(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
 export function safeNonNegativeInt(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   return Math.max(0, Math.floor(value));
+}
+
+export function hasSessionVisitLogged(
+  session: StorageLike | null = typeof window !== 'undefined' ? window.sessionStorage : null
+): boolean {
+  if (!session) return false;
+  try {
+    return session.getItem(VISIT_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markSessionVisitLogged(
+  session: StorageLike | null = typeof window !== 'undefined' ? window.sessionStorage : null
+): void {
+  if (!session) return;
+  try {
+    session.setItem(VISIT_SESSION_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Prevents stale reads or local fallbacks from overwriting newer live metrics
+ * and causing numbers to flicker/drop after initial load.
+ */
+export function shouldAcceptMetricsUpdate(
+  prev: SiteMetricsSummary | null,
+  next: SiteMetricsSummary,
+  visitInFlight: boolean
+): boolean {
+  // Wait for an in-flight POST /api/metrics/visit rather than flashing a pre-increment snapshot
+  if (visitInFlight && next.source !== 'api') {
+    return false;
+  }
+  if (!prev) {
+    return true;
+  }
+  // Never downgrade a live API/Firestore summary to localStorage fallback
+  if (next.source === 'local' && prev.source !== 'local') {
+    return false;
+  }
+  // Reject strictly older live snapshots by timestamp
+  if (prev.updatedAt && next.updatedAt) {
+    const prevMs = Date.parse(prev.updatedAt);
+    const nextMs = Date.parse(next.updatedAt);
+    if (Number.isFinite(prevMs) && Number.isFinite(nextMs) && nextMs < prevMs) {
+      return false;
+    }
+  }
+  // Guard against stale same-session reads reverting totalVisitors or todayVisitors downward
+  if (prev.source === 'api' && next.source === 'firestore') {
+    if (next.totalVisitors < prev.totalVisitors) {
+      return false;
+    }
+    if (
+      next.todayDate === prev.todayDate &&
+      next.todayVisitors < prev.todayVisitors
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -87,7 +160,7 @@ export function createEmptyVisitorMetrics(now: Date = new Date()): VisitorMetric
   return {
     totalVisitors: 0,
     todayVisitors: 0,
-    todayDate: getLocalDateKey(now),
+    todayDate: getUtcDateKey(now),
     updatedAt: null,
   };
 }
@@ -104,7 +177,7 @@ export function readLocalVisitorMetrics(
   storage: StorageLike | null = typeof window !== 'undefined' ? window.localStorage : null,
   now: Date = new Date()
 ): VisitorMetrics {
-  const todayKey = getLocalDateKey(now);
+  const todayKey = getUtcDateKey(now);
   if (!storage) return createEmptyVisitorMetrics(now);
   try {
     const raw = storage.getItem(LOCAL_VISITOR_KEY);
@@ -138,7 +211,7 @@ export function writeLocalVisitorMetrics(
 
 /**
  * Logs a site visit once per browser session using sessionStorage flag
- * `mrdata_visit_logged` and persists counts into localStorage.
+ * `mrdata_visit_logged` and persists counts into localStorage (offline fallback only).
  */
 export function recordVisitLocal(
   session: StorageLike | null = typeof window !== 'undefined' ? window.sessionStorage : null,
@@ -146,27 +219,20 @@ export function recordVisitLocal(
   now: Date = new Date()
 ): { metrics: VisitorMetrics; isNewSessionVisit: boolean } {
   const current = readLocalVisitorMetrics(local, now);
-  const alreadyLogged = session ? session.getItem(VISIT_SESSION_KEY) === '1' : false;
 
-  if (alreadyLogged) {
+  if (hasSessionVisitLogged(session)) {
     return { metrics: current, isNewSessionVisit: false };
   }
 
   const next: VisitorMetrics = {
     totalVisitors: current.totalVisitors + 1,
     todayVisitors: current.todayVisitors + 1,
-    todayDate: getLocalDateKey(now),
+    todayDate: getUtcDateKey(now),
     updatedAt: now.toISOString(),
   };
 
   writeLocalVisitorMetrics(next, local);
-  if (session) {
-    try {
-      session.setItem(VISIT_SESSION_KEY, '1');
-    } catch {
-      // Ignore storage errors
-    }
-  }
+  markSessionVisitLogged(session);
   return { metrics: next, isNewSessionVisit: true };
 }
 

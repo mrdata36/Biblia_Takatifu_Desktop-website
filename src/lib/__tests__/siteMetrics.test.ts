@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   VISIT_SESSION_KEY,
-  getLocalDateKey,
+  getUtcDateKey,
   maskDeviceId,
   mergeActiveUsers,
   readLocalVisitorMetrics,
   recordVisitLocal,
+  shouldAcceptMetricsUpdate,
+  type SiteMetricsSummary,
   type StorageLike,
 } from '../siteMetrics';
 
@@ -45,24 +47,77 @@ describe('siteMetrics helpers', () => {
     assert.equal(refresh.metrics.todayVisitors, 1);
   });
 
-  it('rolls over todayVisitors when date changes while preserving totalVisitors', () => {
+  it('rolls over todayVisitors when UTC date changes while preserving totalVisitors', () => {
     const sessionDay1 = makeMemoryStorage();
     const sessionDay2 = makeMemoryStorage();
     const local = makeMemoryStorage();
 
-    recordVisitLocal(sessionDay1, local, new Date(2026, 11, 25, 12, 0, 0));
-    const beforeDay2 = readLocalVisitorMetrics(local, new Date(2026, 11, 26, 9, 0, 0));
+    recordVisitLocal(sessionDay1, local, new Date('2026-12-25T12:00:00Z'));
+    const beforeDay2 = readLocalVisitorMetrics(local, new Date('2026-12-26T09:00:00Z'));
     assert.equal(beforeDay2.totalVisitors, 1);
     assert.equal(beforeDay2.todayVisitors, 0);
-    assert.equal(beforeDay2.todayDate, getLocalDateKey(new Date(2026, 11, 26, 9, 0, 0)));
+    assert.equal(beforeDay2.todayDate, getUtcDateKey(new Date('2026-12-26T09:00:00Z')));
 
     const day2Visit = recordVisitLocal(
       sessionDay2,
       local,
-      new Date(2026, 11, 26, 9, 0, 0)
+      new Date('2026-12-26T09:00:00Z')
     );
     assert.equal(day2Visit.metrics.totalVisitors, 2);
     assert.equal(day2Visit.metrics.todayVisitors, 1);
+  });
+
+  it('prevents stale snapshots and local fallbacks from overwriting live metrics', () => {
+    const apiResult: SiteMetricsSummary = {
+      totalVisitors: 5,
+      todayVisitors: 2,
+      todayDate: '2026-12-26',
+      activeUsersCount: 1,
+      baseVisitors: 0,
+      baseActiveUsers: 0,
+      source: 'api',
+      updatedAt: '2026-12-26T10:00:05.000Z',
+    };
+    const staleSnapshot: SiteMetricsSummary = {
+      ...apiResult,
+      totalVisitors: 4,
+      todayVisitors: 1,
+      source: 'firestore',
+      updatedAt: '2026-12-26T10:00:00.000Z',
+    };
+    const staleSameTimeSnapshot: SiteMetricsSummary = {
+      ...apiResult,
+      totalVisitors: 4,
+      todayVisitors: 1,
+      source: 'firestore',
+      updatedAt: '2026-12-26T10:00:05.000Z',
+    };
+    const localFallback: SiteMetricsSummary = {
+      ...apiResult,
+      totalVisitors: 6,
+      todayVisitors: 3,
+      source: 'local',
+    };
+    const newerFirestore: SiteMetricsSummary = {
+      ...apiResult,
+      totalVisitors: 6,
+      todayVisitors: 3,
+      activeUsersCount: 2,
+      source: 'firestore',
+      updatedAt: '2026-12-26T10:01:00.000Z',
+    };
+
+    // Wait for in-flight visit API instead of flashing pre-increment Firestore snapshot
+    assert.equal(shouldAcceptMetricsUpdate(null, staleSnapshot, true), false);
+    assert.equal(shouldAcceptMetricsUpdate(null, apiResult, true), true);
+
+    // Reject stale older snapshot or local fallback
+    assert.equal(shouldAcceptMetricsUpdate(apiResult, staleSnapshot, false), false);
+    assert.equal(shouldAcceptMetricsUpdate(apiResult, staleSameTimeSnapshot, false), false);
+    assert.equal(shouldAcceptMetricsUpdate(apiResult, localFallback, false), false);
+
+    // Accept strictly newer live snapshot
+    assert.equal(shouldAcceptMetricsUpdate(apiResult, newerFirestore, false), true);
   });
 
   it('merges online licenses and manual active user records sorted by newest date', () => {

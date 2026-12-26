@@ -2,7 +2,7 @@ import { Activity, CalendarDays, Users } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
 
 export function LiveStatsStrip() {
-  const { siteMetrics } = useFirebase();
+  const { siteMetrics, siteMetricsLoaded } = useFirebase();
 
   const totalVisitors = siteMetrics.baseVisitors + siteMetrics.totalVisitors;
   const todayVisitors = siteMetrics.todayVisitors;
@@ -38,6 +38,7 @@ export function LiveStatsStrip() {
   return (
     <div
       aria-label="Takwimu za Tovuti na Watumiaji Hai"
+      aria-busy={!siteMetricsLoaded}
       className="grid grid-cols-1 sm:grid-cols-3 gap-4"
     >
       {stats.map((item) => {
@@ -53,8 +54,14 @@ export function LiveStatsStrip() {
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <Icon className={`w-4 h-4 ${item.accent}`} aria-hidden="true" />
-              <span className="font-mono text-2xl font-semibold text-[#111827] tabular-nums">
-                {item.value.toLocaleString('en-US')}
+              <span
+                className={`font-mono text-2xl font-semibold tabular-nums ${
+                  siteMetricsLoaded
+                    ? 'text-[#111827]'
+                    : 'text-[#9CA3AF] animate-pulse'
+                }`}
+              >
+                {siteMetricsLoaded ? item.value.toLocaleString('en-US') : '—'}
               </span>
             </div>
           </div>
