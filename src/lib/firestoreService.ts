@@ -5,10 +5,12 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -376,6 +378,31 @@ export async function fetchLatestReleases(): Promise<{
     return { releases, byPlatform, totalDownloads };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/**
+ * Safely increments a release's `downloadCount` by 1 in Firestore.
+ * Permitted for unauthenticated visitors by firestore.rules (only +1 on `downloadCount`).
+ */
+export async function incrementReleaseDownloadCount(releaseId: string): Promise<boolean> {
+  const cleanId = releaseId.trim();
+  if (!cleanId) return false;
+  try {
+    await updateDoc(doc(db, 'releases', cleanId), {
+      downloadCount: increment(1),
+    });
+    return true;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    console.error(
+      `Failed to increment downloadCount for releases/${cleanId}:`,
+      code ?? err,
+      code === 'permission-denied'
+        ? '— Deploy updated rules: npx firebase-tools deploy --only firestore:rules --project biblia-takatifu-desktop'
+        : err
+    );
+    return false;
   }
 }
 
@@ -894,10 +921,67 @@ export function subscribeSiteMetrics(
   );
 }
 
+async function incrementSiteVisitDirectFirestore(): Promise<SiteMetricsSummary> {
+  const todayDate = getUtcDateKey();
+  const metricsRef = doc(db, 'settings', 'site_metrics');
+
+  const result = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(metricsRef);
+    if (!snap.exists()) {
+      tx.set(metricsRef, {
+        totalVisitors: 1,
+        todayVisitors: 1,
+        todayDate,
+        baseVisitors: 0,
+        baseActiveUsers: 0,
+        activeUsersCount: 0,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        totalVisitors: 1,
+        todayVisitors: 1,
+        todayDate,
+        baseVisitors: 0,
+        baseActiveUsers: 0,
+        activeUsersCount: 0,
+      };
+    }
+
+    const data = snap.data() as Record<string, unknown>;
+    const prevTotal = safeNonNegativeInt(data.totalVisitors);
+    const savedDate = typeof data.todayDate === 'string' ? data.todayDate : '';
+    const prevToday = savedDate === todayDate ? safeNonNegativeInt(data.todayVisitors) : 0;
+    const nextTotal = prevTotal + 1;
+    const nextToday = prevToday + 1;
+
+    tx.update(metricsRef, {
+      totalVisitors: nextTotal,
+      todayVisitors: nextToday,
+      todayDate,
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      totalVisitors: nextTotal,
+      todayVisitors: nextToday,
+      todayDate,
+      baseVisitors: safeNonNegativeInt(data.baseVisitors),
+      baseActiveUsers: safeNonNegativeInt(data.baseActiveUsers),
+      activeUsersCount: safeNonNegativeInt(data.activeUsersCount),
+    };
+  });
+
+  return {
+    ...result,
+    source: 'firestore',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 /**
  * Records one visit per browser session (`mrdata_visit_logged` in sessionStorage).
- * Does NOT optimistically mutate counts before the server responds, preventing
- * counter flicker/drops when Firestore returns authoritative totals.
+ * Tries atomic backend API first, then direct Firestore transaction (+1 under strict rules),
+ * and only falls back to localStorage when both API and Firestore are unreachable.
  */
 export async function recordSiteVisitOnce(): Promise<SiteMetricsSummary> {
   if (hasSessionVisitLogged()) {
@@ -936,14 +1020,41 @@ export async function recordSiteVisitOnce(): Promise<SiteMetricsSummary> {
     console.warn('POST /api/metrics/visit network error:', err);
   }
 
-  // Fallback read of live Firestore `settings/site_metrics` without inflating counts
+  // Fallback: direct atomic Firestore increment (+1 only on counter fields)
+  try {
+    const next = await incrementSiteVisitDirectFirestore();
+    markSessionVisitLogged();
+    writeLocalVisitorMetrics({
+      totalVisitors: next.totalVisitors,
+      todayVisitors: next.todayVisitors,
+      todayDate: next.todayDate,
+      updatedAt: next.updatedAt,
+    });
+    writeLocalBaseline({
+      baseVisitors: next.baseVisitors,
+      baseActiveUsers: next.baseActiveUsers,
+      updatedAt: next.updatedAt,
+    });
+    return next;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    console.error(
+      'Direct Firestore visitor increment failed (settings/site_metrics):',
+      code ?? err,
+      code === 'permission-denied'
+        ? '— Deploy updated rules: npx firebase-tools deploy --only firestore:rules --project biblia-takatifu-desktop'
+        : err
+    );
+  }
+
+  // Read-only fallback so we still show real Firestore counts if write rules aren't deployed yet
   try {
     const snap = await getDoc(doc(db, 'settings', 'site_metrics'));
     if (snap.exists()) {
       return parseSiteMetricsDoc(snap.data() as Record<string, unknown>, 'firestore');
     }
-  } catch {
-    // Both API and Firestore unavailable — fall back to local tracking below
+  } catch (err) {
+    console.error('Fallback Firestore read failed (settings/site_metrics):', err);
   }
 
   // Offline/preview-only fallback when neither API nor Firestore is reachable

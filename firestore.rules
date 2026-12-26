@@ -63,6 +63,14 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidPublicDownloadIncrement() {
+      return existing().isLatest == true &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount']) &&
+        incoming().downloadCount is number &&
+        existing().downloadCount is number &&
+        incoming().downloadCount == existing().downloadCount + 1;
+    }
+
     function expectedPlanAmount(plan) {
       return plan == '6_months' ? 3000 : (plan == '1_year' ? 5000 : (plan == 'church_1_year' ? 15000 : -1));
     }
@@ -200,6 +208,44 @@ service cloud.firestore {
       data.updatedAt == request.time;
     }
 
+    function isValidPublicMetricsCreate(data) {
+      return data.keys().hasAll([
+        'totalVisitors', 'todayVisitors', 'todayDate',
+        'baseVisitors', 'baseActiveUsers', 'activeUsersCount', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'totalVisitors', 'todayVisitors', 'todayDate',
+        'baseVisitors', 'baseActiveUsers', 'activeUsersCount', 'updatedAt'
+      ]) &&
+      data.totalVisitors == 1 &&
+      data.todayVisitors == 1 &&
+      data.todayDate is string && data.todayDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      data.baseVisitors == 0 &&
+      data.baseActiveUsers == 0 &&
+      data.activeUsersCount == 0 &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidPublicMetricsIncrement() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'totalVisitors', 'todayVisitors', 'todayDate', 'updatedAt'
+      ]) &&
+      incoming().totalVisitors is number &&
+      existing().totalVisitors is number &&
+      incoming().totalVisitors == existing().totalVisitors + 1 &&
+      incoming().todayDate is string &&
+      incoming().todayDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      (
+        (incoming().todayDate == existing().todayDate &&
+          incoming().todayVisitors is number &&
+          existing().todayVisitors is number &&
+          incoming().todayVisitors == existing().todayVisitors + 1) ||
+        (incoming().todayDate != existing().todayDate &&
+          incoming().todayVisitors == 1)
+      ) &&
+      incoming().updatedAt == request.time;
+    }
+
     function isValidActiveUser(data) {
       return data.keys().hasAll([
         'deviceId', 'source', 'status', 'lastSeenAt', 'createdAt'
@@ -233,12 +279,15 @@ service cloud.firestore {
       allow get: if isValidId(releaseId) && (existing().isLatest == true || isAdmin());
       allow list: if existing().isLatest == true || isAdmin();
       allow create: if isAdmin() && isValidId(releaseId) && isValidRelease(incoming()) && incoming().createdAt == request.time;
-      allow update: if isAdmin() && isValidId(releaseId) && isValidRelease(incoming()) &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'platform', 'version', 'fileName', 'downloadUrl', 'storagePath',
-          'fileSize', 'releaseNotes', 'isLatest', 'downloadCount'
-        ]);
+      allow update: if isValidId(releaseId) && (
+        (isAdmin() && isValidRelease(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'platform', 'version', 'fileName', 'downloadUrl', 'storagePath',
+            'fileSize', 'releaseNotes', 'isLatest', 'downloadCount'
+          ])) ||
+        isValidPublicDownloadIncrement()
+      );
       allow delete: if isAdmin() && isValidId(releaseId);
     }
 
@@ -281,12 +330,12 @@ service cloud.firestore {
     match /settings/{settingId} {
       allow get: if settingId == 'payment_and_contact' || settingId == 'license_status' || settingId == 'site_metrics';
       allow list: if isAdmin();
-      allow create: if isAdmin() && (
+      allow create: if (isAdmin() && (
         (settingId == 'payment_and_contact' && isValidSettings(incoming())) ||
         (settingId == 'license_status' && isValidLicenseStatus(incoming())) ||
         (settingId == 'site_metrics' && isValidSiteMetrics(incoming()))
-      );
-      allow update: if isAdmin() && (
+      )) || (settingId == 'site_metrics' && isValidPublicMetricsCreate(incoming()));
+      allow update: if (isAdmin() && (
         (settingId == 'payment_and_contact' && isValidSettings(incoming()) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'mpesaNumber', 'mpesaName', 'mixxByYasNumber', 'mixxByYasName',
@@ -303,7 +352,7 @@ service cloud.firestore {
             'totalVisitors', 'todayVisitors', 'todayDate',
             'baseVisitors', 'baseActiveUsers', 'activeUsersCount', 'updatedAt'
           ]))
-      );
+      )) || (settingId == 'site_metrics' && isValidPublicMetricsIncrement());
       allow delete: if false;
     }
 

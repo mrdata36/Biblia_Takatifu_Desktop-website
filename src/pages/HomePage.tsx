@@ -5,7 +5,11 @@ import { LiveStatsStrip } from '../components/LiveStatsStrip';
 import { MaintenanceActivationNotice } from '../components/MaintenanceActivationNotice';
 import { useFirebase } from '../context/FirebaseContext';
 import { isFirebaseConfigured } from '../lib/firebase';
-import { fetchLatestReleases, type ReleaseDoc } from '../lib/firestoreService';
+import {
+  fetchLatestReleases,
+  incrementReleaseDownloadCount,
+  type ReleaseDoc,
+} from '../lib/firestoreService';
 import { formatBytes, formatDate, formatTzs } from '../lib/format';
 import { detectClientOs, OS_DISPLAY_NAME, type DetectedOs } from '../lib/osDetect';
 import { PLAN_LIST, type PlatformId } from '../lib/plans';
@@ -75,6 +79,24 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const isMacos = detectedOs === 'macos';
   const detectedLabel =
     detectedOs !== 'unknown' ? OS_DISPLAY_NAME[detectedOs] : null;
+
+  const handleDownloadClick = (release: ReleaseDoc) => {
+    void incrementReleaseDownloadCount(release.id).then((updated) => {
+      if (!updated) return;
+      setByPlatform((prev) => {
+        const current = prev[release.platform];
+        if (!current || current.id !== release.id) return prev;
+        return {
+          ...prev,
+          [release.platform]: {
+            ...current,
+            downloadCount: current.downloadCount + 1,
+          },
+        };
+      });
+      setTotalDownloads((prev) => prev + 1);
+    });
+  };
 
   return (
     <main>
@@ -244,6 +266,10 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   href={windowsRelease.downloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => handleDownloadClick(windowsRelease)}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) handleDownloadClick(windowsRelease);
+                  }}
                   className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white rounded-md transition-colors whitespace-nowrap ${
                     isWindows
                       ? 'bg-[#15803D] hover:bg-[#166534]'
@@ -373,7 +399,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
                           href={linuxAppImage.downloadUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={() => setLinuxDownloadMenuOpen(false)}
+                          onClick={() => {
+                            setLinuxDownloadMenuOpen(false);
+                            handleDownloadClick(linuxAppImage);
+                          }}
+                          onAuxClick={(event) => {
+                            if (event.button === 1) handleDownloadClick(linuxAppImage);
+                          }}
                           className="block rounded px-3 py-2.5 text-sm text-[#111827] hover:bg-[#F3F4F6] focus:bg-[#F3F4F6] focus:outline-none"
                         >
                           Linux yoyote · AppImage
@@ -385,7 +417,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
                           href={linuxDeb.downloadUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={() => setLinuxDownloadMenuOpen(false)}
+                          onClick={() => {
+                            setLinuxDownloadMenuOpen(false);
+                            handleDownloadClick(linuxDeb);
+                          }}
+                          onAuxClick={(event) => {
+                            if (event.button === 1) handleDownloadClick(linuxDeb);
+                          }}
                           className="block rounded px-3 py-2.5 text-sm text-[#111827] hover:bg-[#F3F4F6] focus:bg-[#F3F4F6] focus:outline-none"
                         >
                           Ubuntu / Debian / Mint · .deb
@@ -397,7 +435,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
                           href={linuxRpm.downloadUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={() => setLinuxDownloadMenuOpen(false)}
+                          onClick={() => {
+                            setLinuxDownloadMenuOpen(false);
+                            handleDownloadClick(linuxRpm);
+                          }}
+                          onAuxClick={(event) => {
+                            if (event.button === 1) handleDownloadClick(linuxRpm);
+                          }}
                           className="block rounded px-3 py-2.5 text-sm text-[#111827] hover:bg-[#F3F4F6] focus:bg-[#F3F4F6] focus:outline-none"
                         >
                           Fedora / Red Hat · .rpm
@@ -481,6 +525,10 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   href={macosRelease.downloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => handleDownloadClick(macosRelease)}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) handleDownloadClick(macosRelease);
+                  }}
                   className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-white rounded-md transition-colors whitespace-nowrap ${
                     isMacos
                       ? 'bg-[#15803D] hover:bg-[#166534]'
