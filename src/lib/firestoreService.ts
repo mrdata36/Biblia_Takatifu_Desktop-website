@@ -1,4 +1,5 @@
 import {
+  Timestamp,
   collection,
   deleteDoc,
   doc,
@@ -35,6 +36,22 @@ import {
   isValidOrderCode,
 } from './licenseKeys';
 import { PLAN_MAP, type PlanId, type PlatformId } from './plans';
+import {
+  getLocalDateKey,
+  readLocalActiveUsers,
+  readLocalBaseline,
+  readLocalVisitorMetrics,
+  recordVisitLocal,
+  safeNonNegativeInt,
+  writeLocalActiveUsers,
+  writeLocalBaseline,
+  writeLocalVisitorMetrics,
+  type ActivationSource,
+  type ActiveUserRecord,
+  type ActiveUserStatus,
+  type MetricsBaseline,
+  type SiteMetricsSummary,
+} from './siteMetrics';
 
 export interface PaymentAndContactSettings {
   mpesaNumber: string;
@@ -199,6 +216,106 @@ export async function savePaymentSettings(
     await setDoc(doc(db, 'settings', 'payment_and_contact'), cleanPayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, SETTINGS_PATH);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// License Activation Maintenance Status (public boolean only — no secrets)
+// ---------------------------------------------------------------------------
+export interface LicenseStatusSettings {
+  maintenanceEnabled: boolean;
+  updatedAt?: string | null;
+}
+
+export const DEFAULT_LICENSE_STATUS: LicenseStatusSettings = {
+  maintenanceEnabled: true,
+  updatedAt: null,
+};
+
+const LICENSE_STATUS_PATH = 'settings/license_status';
+
+export function subscribeLicenseStatus(
+  onData: (status: LicenseStatusSettings) => void
+): Unsubscribe {
+  const refDoc = doc(db, 'settings', 'license_status');
+  return onSnapshot(
+    refDoc,
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ ...DEFAULT_LICENSE_STATUS });
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      onData({
+        maintenanceEnabled:
+          typeof data.maintenanceEnabled === 'boolean'
+            ? data.maintenanceEnabled
+            : DEFAULT_LICENSE_STATUS.maintenanceEnabled,
+        updatedAt: formatTimestamp(data.updatedAt),
+      });
+    },
+    () => {
+      // Fail gracefully to default maintenance banner if rules aren't redeployed yet
+      onData({ ...DEFAULT_LICENSE_STATUS });
+    }
+  );
+}
+
+export async function saveLicenseStatus(maintenanceEnabled: boolean): Promise<void> {
+  try {
+    await setDoc(doc(db, 'settings', 'license_status'), {
+      maintenanceEnabled: Boolean(maintenanceEnabled),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, LICENSE_STATUS_PATH);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Temporary Master Key Label / Note (strictly Admin-only — never public)
+// ---------------------------------------------------------------------------
+export interface TemporaryMasterKeyConfig {
+  label: string;
+  keyNote: string;
+  updatedAt?: string | null;
+}
+
+export const EMPTY_TEMP_KEY_CONFIG: TemporaryMasterKeyConfig = {
+  label: '',
+  keyNote: '',
+  updatedAt: null,
+};
+
+const TEMP_KEY_CONFIG_PATH = 'admin_config/temporary_master_key';
+
+export async function fetchTempMasterKeyConfigAdmin(): Promise<TemporaryMasterKeyConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'admin_config', 'temporary_master_key'));
+    if (!snap.exists()) return { ...EMPTY_TEMP_KEY_CONFIG };
+    const data = snap.data() as Record<string, unknown>;
+    return {
+      label: typeof data.label === 'string' ? data.label : '',
+      keyNote: typeof data.keyNote === 'string' ? data.keyNote : '',
+      updatedAt: formatTimestamp(data.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, TEMP_KEY_CONFIG_PATH);
+  }
+}
+
+export async function saveTempMasterKeyConfigAdmin(input: {
+  label: string;
+  keyNote: string;
+}): Promise<void> {
+  try {
+    await setDoc(doc(db, 'admin_config', 'temporary_master_key'), {
+      label: input.label.trim().slice(0, 120),
+      keyNote: input.keyNote.trim().slice(0, 500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, TEMP_KEY_CONFIG_PATH);
   }
 }
 
@@ -663,5 +780,358 @@ export async function checkIsAdminUser(uid: string, email: string | null, emailV
     return snap.exists();
   } catch {
     return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Site Visitor Counter & Active Users (API + Firestore + localStorage fallback)
+// ---------------------------------------------------------------------------
+const SITE_METRICS_PATH = 'settings/site_metrics';
+
+export function buildLocalSiteMetricsSummary(): SiteMetricsSummary {
+  const localVisitors = readLocalVisitorMetrics();
+  const baseline = readLocalBaseline();
+  const manualActive = readLocalActiveUsers().filter((u) => u.status === 'active').length;
+  return {
+    totalVisitors: localVisitors.totalVisitors,
+    todayVisitors: localVisitors.todayVisitors,
+    todayDate: localVisitors.todayDate,
+    activeUsersCount: manualActive,
+    baseVisitors: baseline.baseVisitors,
+    baseActiveUsers: baseline.baseActiveUsers,
+    source: 'local',
+    updatedAt: localVisitors.updatedAt ?? baseline.updatedAt,
+  };
+}
+
+function parseSiteMetricsDoc(
+  data: Record<string, unknown>,
+  source: 'api' | 'firestore'
+): SiteMetricsSummary {
+  const todayDate = getLocalDateKey();
+  const savedDate = typeof data.todayDate === 'string' ? data.todayDate : todayDate;
+  const localVisitors = readLocalVisitorMetrics();
+  const localBaseline = readLocalBaseline();
+  const totalVisitors = safeNonNegativeInt(data.totalVisitors);
+  const todayVisitors =
+    savedDate === todayDate ? safeNonNegativeInt(data.todayVisitors) : 0;
+
+  return {
+    totalVisitors: Math.max(totalVisitors, 0),
+    todayVisitors: Math.max(todayVisitors, 0),
+    todayDate,
+    activeUsersCount: safeNonNegativeInt(data.activeUsersCount),
+    baseVisitors:
+      data.baseVisitors !== undefined
+        ? safeNonNegativeInt(data.baseVisitors)
+        : localBaseline.baseVisitors,
+    baseActiveUsers:
+      data.baseActiveUsers !== undefined
+        ? safeNonNegativeInt(data.baseActiveUsers)
+        : localBaseline.baseActiveUsers,
+    source,
+    updatedAt: formatTimestamp(data.updatedAt) ?? localVisitors.updatedAt,
+  };
+}
+
+export async function fetchSiteMetricsSummary(): Promise<SiteMetricsSummary> {
+  // 1. Try live Vercel serverless API first
+  try {
+    const res = await fetch('/api/metrics/summary', {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as Record<string, unknown>;
+      const parsed = parseSiteMetricsDoc(data, 'api');
+      writeLocalVisitorMetrics({
+        totalVisitors: parsed.totalVisitors,
+        todayVisitors: parsed.todayVisitors,
+        todayDate: parsed.todayDate,
+        updatedAt: parsed.updatedAt,
+      });
+      writeLocalBaseline({
+        baseVisitors: parsed.baseVisitors,
+        baseActiveUsers: parsed.baseActiveUsers,
+        updatedAt: parsed.updatedAt,
+      });
+      return parsed;
+    }
+  } catch {
+    // Fall through to Firestore / localStorage
+  }
+
+  // 2. Try Firestore public aggregate doc
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'site_metrics'));
+    if (snap.exists()) {
+      return parseSiteMetricsDoc(snap.data() as Record<string, unknown>, 'firestore');
+    }
+  } catch {
+    // Fall through to localStorage
+  }
+
+  // 3. Honest localStorage fallback (starts at 0 real visits)
+  return buildLocalSiteMetricsSummary();
+}
+
+export function subscribeSiteMetrics(
+  onData: (summary: SiteMetricsSummary) => void
+): Unsubscribe {
+  onData(buildLocalSiteMetricsSummary());
+
+  const refDoc = doc(db, 'settings', 'site_metrics');
+  return onSnapshot(
+    refDoc,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(buildLocalSiteMetricsSummary());
+        return;
+      }
+      onData(parseSiteMetricsDoc(snap.data() as Record<string, unknown>, 'firestore'));
+    },
+    () => {
+      // Fail gracefully to localStorage if rules aren't deployed or Firestore returns NOT_FOUND
+      onData(buildLocalSiteMetricsSummary());
+    }
+  );
+}
+
+/**
+ * Records one visit per browser session (`mrdata_visit_logged` in sessionStorage).
+ * Immediately updates localStorage and attempts atomic backend sync via POST /api/metrics/visit.
+ */
+export async function recordSiteVisitOnce(): Promise<SiteMetricsSummary> {
+  const { isNewSessionVisit } = recordVisitLocal();
+  const localSummary = buildLocalSiteMetricsSummary();
+
+  if (!isNewSessionVisit) {
+    return fetchSiteMetricsSummary();
+  }
+
+  try {
+    const res = await fetch('/api/metrics/visit', {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as Record<string, unknown>;
+      const parsed = parseSiteMetricsDoc(data, 'api');
+      writeLocalVisitorMetrics({
+        totalVisitors: parsed.totalVisitors,
+        todayVisitors: parsed.todayVisitors,
+        todayDate: parsed.todayDate,
+        updatedAt: new Date().toISOString(),
+      });
+      return parsed;
+    }
+  } catch {
+    // Silent fallback to localStorage when backend API is unavailable in preview
+  }
+
+  return localSummary;
+}
+
+export async function saveSiteMetricsBaselineAdmin(input: {
+  baseVisitors: number;
+  baseActiveUsers: number;
+  activeUsersCount?: number;
+}): Promise<{ origin: 'firestore' | 'local'; baseline: MetricsBaseline }> {
+  const cleanVisitors = safeNonNegativeInt(input.baseVisitors);
+  const cleanActive = safeNonNegativeInt(input.baseActiveUsers);
+  const nowIso = new Date().toISOString();
+  const baseline: MetricsBaseline = {
+    baseVisitors: cleanVisitors,
+    baseActiveUsers: cleanActive,
+    updatedAt: nowIso,
+  };
+  writeLocalBaseline(baseline);
+
+  try {
+    const existingSnap = await getDoc(doc(db, 'settings', 'site_metrics'));
+    const existing = existingSnap.exists() ? (existingSnap.data() as Record<string, unknown>) : {};
+    const localVisitors = readLocalVisitorMetrics();
+    const todayDate = getLocalDateKey();
+
+    await setDoc(doc(db, 'settings', 'site_metrics'), {
+      totalVisitors:
+        existing.totalVisitors !== undefined
+          ? safeNonNegativeInt(existing.totalVisitors)
+          : localVisitors.totalVisitors,
+      todayVisitors:
+        existing.todayDate === todayDate && existing.todayVisitors !== undefined
+          ? safeNonNegativeInt(existing.todayVisitors)
+          : localVisitors.todayVisitors,
+      todayDate,
+      baseVisitors: cleanVisitors,
+      baseActiveUsers: cleanActive,
+      activeUsersCount:
+        input.activeUsersCount !== undefined
+          ? safeNonNegativeInt(input.activeUsersCount)
+          : safeNonNegativeInt(existing.activeUsersCount),
+      updatedAt: serverTimestamp(),
+    });
+    return { origin: 'firestore', baseline };
+  } catch {
+    // Save locally so admin can continue seamlessly while Firestore API is being repaired
+    return { origin: 'local', baseline };
+  }
+}
+
+export async function syncActiveUsersCountAdmin(activeUsersCount: number): Promise<void> {
+  const cleanCount = safeNonNegativeInt(activeUsersCount);
+  try {
+    const refDoc = doc(db, 'settings', 'site_metrics');
+    const existingSnap = await getDoc(refDoc);
+    const existing = existingSnap.exists() ? (existingSnap.data() as Record<string, unknown>) : {};
+    const localVisitors = readLocalVisitorMetrics();
+    const localBaseline = readLocalBaseline();
+    const todayDate = getLocalDateKey();
+
+    await setDoc(refDoc, {
+      totalVisitors:
+        existing.totalVisitors !== undefined
+          ? safeNonNegativeInt(existing.totalVisitors)
+          : localVisitors.totalVisitors,
+      todayVisitors:
+        existing.todayDate === todayDate && existing.todayVisitors !== undefined
+          ? safeNonNegativeInt(existing.todayVisitors)
+          : localVisitors.todayVisitors,
+      todayDate,
+      baseVisitors:
+        existing.baseVisitors !== undefined
+          ? safeNonNegativeInt(existing.baseVisitors)
+          : localBaseline.baseVisitors,
+      baseActiveUsers:
+        existing.baseActiveUsers !== undefined
+          ? safeNonNegativeInt(existing.baseActiveUsers)
+          : localBaseline.baseActiveUsers,
+      activeUsersCount: cleanCount,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Silent fallback — local state still reflects active users
+  }
+  void SITE_METRICS_PATH;
+}
+
+export async function fetchManualActiveUsersAdmin(): Promise<{
+  records: ActiveUserRecord[];
+  origin: 'firestore' | 'local';
+}> {
+  const localRecords = readLocalActiveUsers();
+  try {
+    const q = query(
+      collection(db, 'active_users'),
+      orderBy('lastSeenAt', 'desc'),
+      limit(200)
+    );
+    const snap = await getDocs(q);
+    const remoteRecords: ActiveUserRecord[] = snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const source: ActivationSource =
+        data.source === 'online_license' ||
+        data.source === 'temp_master_key' ||
+        data.source === 'trial'
+          ? data.source
+          : 'temp_master_key';
+      const status: ActiveUserStatus = data.status === 'expired' ? 'expired' : 'active';
+      return {
+        id: d.id,
+        deviceId: String(data.deviceId ?? ''),
+        label: typeof data.label === 'string' && data.label.trim() ? data.label : undefined,
+        source,
+        status,
+        lastSeenAt: formatTimestamp(data.lastSeenAt) ?? new Date().toISOString(),
+        createdAt: formatTimestamp(data.createdAt) ?? new Date().toISOString(),
+        storageOrigin: 'firestore',
+      };
+    });
+    // Merge any unsynced local-only records cleanly
+    const remoteIds = new Set(remoteRecords.map((r) => r.id));
+    const unsynced = localRecords.filter((r) => !remoteIds.has(r.id));
+    return { records: [...remoteRecords, ...unsynced], origin: 'firestore' };
+  } catch {
+    return { records: localRecords, origin: 'local' };
+  }
+}
+
+export async function saveManualActiveUserAdmin(input: {
+  id?: string;
+  deviceId: string;
+  label?: string;
+  source: ActivationSource;
+  status: ActiveUserStatus;
+  lastSeenAt: string;
+}): Promise<{ record: ActiveUserRecord; origin: 'firestore' | 'local' }> {
+  const cleanId =
+    input.id && /^[a-zA-Z0-9_-]{1,128}$/.test(input.id)
+      ? input.id
+      : `usr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const cleanDeviceId = input.deviceId.trim().toUpperCase().slice(0, 120);
+  const cleanLabel = (input.label ?? '').trim().slice(0, 100);
+  const lastSeenDate = Number.isFinite(new Date(input.lastSeenAt).getTime())
+    ? new Date(input.lastSeenAt)
+    : new Date();
+  const nowIso = new Date().toISOString();
+
+  const localRecord: ActiveUserRecord = {
+    id: cleanId,
+    deviceId: cleanDeviceId,
+    label: cleanLabel || undefined,
+    source: input.source,
+    status: input.status,
+    lastSeenAt: lastSeenDate.toISOString(),
+    createdAt: nowIso,
+    storageOrigin: 'local',
+  };
+
+  try {
+    const docRef = doc(db, 'active_users', cleanId);
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      await updateDoc(docRef, {
+        deviceId: cleanDeviceId,
+        label: cleanLabel,
+        source: input.source,
+        status: input.status,
+        lastSeenAt: Timestamp.fromDate(lastSeenDate),
+      });
+    } else {
+      await setDoc(docRef, {
+        deviceId: cleanDeviceId,
+        label: cleanLabel,
+        source: input.source,
+        status: input.status,
+        lastSeenAt: Timestamp.fromDate(lastSeenDate),
+        createdAt: serverTimestamp(),
+      });
+    }
+    return {
+      record: { ...localRecord, storageOrigin: 'firestore' },
+      origin: 'firestore',
+    };
+  } catch {
+    const current = readLocalActiveUsers();
+    const filtered = current.filter((r) => r.id !== cleanId);
+    writeLocalActiveUsers([localRecord, ...filtered]);
+    return { record: localRecord, origin: 'local' };
+  }
+}
+
+export async function deleteManualActiveUserAdmin(
+  record: ActiveUserRecord
+): Promise<'firestore' | 'local'> {
+  const currentLocal = readLocalActiveUsers();
+  if (currentLocal.some((r) => r.id === record.id)) {
+    writeLocalActiveUsers(currentLocal.filter((r) => r.id !== record.id));
+  }
+  if (record.storageOrigin === 'local') {
+    return 'local';
+  }
+  try {
+    await deleteDoc(doc(db, 'active_users', record.id));
+    return 'firestore';
+  } catch {
+    return 'local';
   }
 }

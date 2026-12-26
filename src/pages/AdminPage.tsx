@@ -9,6 +9,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { ActiveUsersSection } from '../components/admin/ActiveUsersSection';
 import { AdminAuthScreen } from '../components/admin/AdminAuthScreen';
 import { LicensesPanel } from '../components/admin/LicensesPanel';
 import { OrdersPanel } from '../components/admin/OrdersPanel';
@@ -17,11 +18,22 @@ import { SettingsPanel } from '../components/admin/SettingsPanel';
 import { useFirebase } from '../context/FirebaseContext';
 import { auth, isFirebaseConfigured } from '../lib/firebase';
 import {
+  deleteManualActiveUserAdmin,
   fetchAllLicensesAdmin,
   fetchAllOrdersAdmin,
   fetchAllReleasesAdmin,
+  fetchManualActiveUsersAdmin,
+  saveManualActiveUserAdmin,
+  syncActiveUsersCountAdmin,
+  type LicenseDoc,
 } from '../lib/firestoreService';
 import { formatTzs } from '../lib/format';
+import {
+  mergeActiveUsers,
+  type ActivationSource,
+  type ActiveUserRecord,
+  type ActiveUserStatus,
+} from '../lib/siteMetrics';
 
 type AdminSection = 'overview' | 'orders' | 'releases' | 'licenses' | 'settings';
 
@@ -34,7 +46,14 @@ interface OverviewStats {
 }
 
 export function AdminPage() {
-  const { user, authReady, isAdmin, adminCheckLoading } = useFirebase();
+  const {
+    user,
+    authReady,
+    isAdmin,
+    adminCheckLoading,
+    siteMetrics,
+    refreshSiteMetrics,
+  } = useFirebase();
   const [section, setSection] = useState<AdminSection>('overview');
   const [stats, setStats] = useState<OverviewStats>({
     totalRevenueTzs: 0,
@@ -43,15 +62,41 @@ export function AdminPage() {
     blockedLicenses: 0,
     totalDownloads: 0,
   });
+  const [onlineLicenses, setOnlineLicenses] = useState<LicenseDoc[]>([]);
+  const [manualActiveUsers, setManualActiveUsers] = useState<ActiveUserRecord[]>([]);
+  const [activeUsersLoading, setActiveUsersLoading] = useState(true);
+  const [activeUsersOrigin, setActiveUsersOrigin] = useState<'firestore' | 'local'>('firestore');
+
+  const mergedActiveUsers = mergeActiveUsers(onlineLicenses, manualActiveUsers);
+  const trackedActiveUsersCount = mergedActiveUsers.filter(
+    (u) => u.status === 'active'
+  ).length;
+  const totalActiveUsersDisplay = siteMetrics.baseActiveUsers + trackedActiveUsersCount;
+  const totalVisitorsDisplay = siteMetrics.baseVisitors + siteMetrics.totalVisitors;
 
   const loadStats = useCallback(async () => {
     if (!isAdmin || !isFirebaseConfigured) return;
+    setActiveUsersLoading(true);
     try {
-      const [orders, licenses, releases] = await Promise.all([
+      const [ordersRes, licensesRes, releasesRes, manualRes] = await Promise.allSettled([
         fetchAllOrdersAdmin(),
         fetchAllLicensesAdmin(),
         fetchAllReleasesAdmin(),
+        fetchManualActiveUsersAdmin(),
       ]);
+
+      const orders = ordersRes.status === 'fulfilled' ? ordersRes.value : [];
+      const licenses = licensesRes.status === 'fulfilled' ? licensesRes.value : [];
+      const releases = releasesRes.status === 'fulfilled' ? releasesRes.value : [];
+      const manual =
+        manualRes.status === 'fulfilled'
+          ? manualRes.value
+          : { records: [] as ActiveUserRecord[], origin: 'local' as const };
+
+      setOnlineLicenses(licenses);
+      setManualActiveUsers(manual.records);
+      setActiveUsersOrigin(manual.origin);
+
       const totalRevenueTzs = orders
         .filter((o) => o.status === 'approved')
         .reduce((sum, o) => sum + o.amountTzs, 0);
@@ -59,6 +104,7 @@ export function AdminPage() {
       const activeLicenses = licenses.filter((l) => l.status === 'active').length;
       const blockedLicenses = licenses.filter((l) => l.status === 'blocked').length;
       const totalDownloads = releases.reduce((sum, r) => sum + r.downloadCount, 0);
+
       setStats({
         totalRevenueTzs,
         pendingOrders,
@@ -66,16 +112,78 @@ export function AdminPage() {
         blockedLicenses,
         totalDownloads,
       });
-    } catch {
-      // Errors surfaced in individual panels
+
+      const mergedCount = mergeActiveUsers(licenses, manual.records).filter(
+        (u) => u.status === 'active'
+      ).length;
+      await syncActiveUsersCountAdmin(mergedCount);
+      await refreshSiteMetrics();
+    } finally {
+      setActiveUsersLoading(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, refreshSiteMetrics]);
 
   useEffect(() => {
     if (isAdmin && isFirebaseConfigured) {
       void loadStats();
     }
   }, [isAdmin, loadStats]);
+
+  const handleAddActiveUser = async (input: {
+    deviceId: string;
+    label?: string;
+    source: ActivationSource;
+    status: ActiveUserStatus;
+    lastSeenAt: string;
+  }) => {
+    const res = await saveManualActiveUserAdmin(input);
+    const nextManual = [
+      res.record,
+      ...manualActiveUsers.filter((r) => r.id !== res.record.id),
+    ];
+    setManualActiveUsers(nextManual);
+    setActiveUsersOrigin(res.origin);
+    const nextCount = mergeActiveUsers(onlineLicenses, nextManual).filter(
+      (u) => u.status === 'active'
+    ).length;
+    await syncActiveUsersCountAdmin(nextCount);
+    await refreshSiteMetrics();
+  };
+
+  const handleToggleActiveUserStatus = async (record: ActiveUserRecord) => {
+    const nextStatus: ActiveUserStatus =
+      record.status === 'active' ? 'expired' : 'active';
+    const res = await saveManualActiveUserAdmin({
+      id: record.id,
+      deviceId: record.deviceId,
+      label: record.label,
+      source: record.source,
+      status: nextStatus,
+      lastSeenAt: record.lastSeenAt,
+    });
+    const nextManual = manualActiveUsers.map((r) =>
+      r.id === res.record.id ? res.record : r
+    );
+    setManualActiveUsers(nextManual);
+    setActiveUsersOrigin(res.origin);
+    const nextCount = mergeActiveUsers(onlineLicenses, nextManual).filter(
+      (u) => u.status === 'active'
+    ).length;
+    await syncActiveUsersCountAdmin(nextCount);
+    await refreshSiteMetrics();
+  };
+
+  const handleDeleteActiveUser = async (record: ActiveUserRecord) => {
+    const origin = await deleteManualActiveUserAdmin(record);
+    const nextManual = manualActiveUsers.filter((r) => r.id !== record.id);
+    setManualActiveUsers(nextManual);
+    if (origin === 'local') setActiveUsersOrigin('local');
+    const nextCount = mergeActiveUsers(onlineLicenses, nextManual).filter(
+      (u) => u.status === 'active'
+    ).length;
+    await syncActiveUsersCountAdmin(nextCount);
+    await refreshSiteMetrics();
+  };
 
   if (!isFirebaseConfigured) {
     return (
@@ -209,6 +317,41 @@ export function AdminPage() {
 
           {section === 'overview' && (
             <div className="space-y-8">
+              {/* Live Visitor Counter & Active Users Summary */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="p-5 rounded-lg border border-[#BFDBFE] bg-[#F8FAFC] space-y-1">
+                  <p className="text-xs font-medium text-[#1E3A8A]">Total Visitors</p>
+                  <p className="font-mono text-2xl font-semibold text-[#111827] tabular-nums">
+                    {totalVisitorsDisplay.toLocaleString('en-US')}
+                  </p>
+                  <p className="text-[11px] text-[#6B7280]">
+                    {siteMetrics.baseVisitors > 0
+                      ? `Kuanzia: ${siteMetrics.baseVisitors.toLocaleString('en-US')} + ${siteMetrics.totalVisitors.toLocaleString('en-US')} waliorekodiwa`
+                      : `Chanzo: ${siteMetrics.source === 'api' ? 'Backend API' : siteMetrics.source === 'firestore' ? 'Firestore' : 'localStorage'}`}
+                  </p>
+                </div>
+                <div className="p-5 rounded-lg border border-[#BFDBFE] bg-[#F8FAFC] space-y-1">
+                  <p className="text-xs font-medium text-[#1E3A8A]">Today&apos;s Visitors</p>
+                  <p className="font-mono text-2xl font-semibold text-[#111827] tabular-nums">
+                    {siteMetrics.todayVisitors.toLocaleString('en-US')}
+                  </p>
+                  <p className="text-[11px] text-[#6B7280] tabular-nums">
+                    Tarehe: {siteMetrics.todayDate}
+                  </p>
+                </div>
+                <div className="p-5 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] space-y-1">
+                  <p className="text-xs font-medium text-[#166534]">Active Users</p>
+                  <p className="font-mono text-2xl font-semibold text-[#111827] tabular-nums">
+                    {totalActiveUsersDisplay.toLocaleString('en-US')}
+                  </p>
+                  <p className="text-[11px] text-[#4B5563]">
+                    {siteMetrics.baseActiveUsers > 0
+                      ? `Kuanzia: ${siteMetrics.baseActiveUsers.toLocaleString('en-US')} + ${trackedActiveUsersCount.toLocaleString('en-US')} hai`
+                      : 'Leseni hai + Temp Master Key + Trial'}
+                  </p>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
                 <div className="p-5 rounded-lg border border-[#E4E6E8] bg-white space-y-1">
                   <p className="text-xs font-medium text-[#4B5563]">Mapato Yote</p>
@@ -242,14 +385,23 @@ export function AdminPage() {
                 </div>
               </div>
 
+              <ActiveUsersSection
+                records={mergedActiveUsers}
+                loading={activeUsersLoading}
+                storageNotice={activeUsersOrigin}
+                onAddUser={handleAddActiveUser}
+                onToggleStatus={handleToggleActiveUserStatus}
+                onDeleteRecord={handleDeleteActiveUser}
+              />
+
               <div className="p-6 rounded-lg border border-[#E4E6E8] bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="font-sans text-base font-semibold text-[#111827]">
                     Hatua za Haraka
                   </h2>
                   <p className="text-sm text-[#4B5563]">
-                    Weka namba za malipo, thibitisha oda mpya, au ongeza toleo jipya
-                    la programu.
+                    Weka namba za malipo, badili namba za kuanzia za takwimu, thibitisha
+                    oda mpya, au ongeza toleo jipya la programu.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

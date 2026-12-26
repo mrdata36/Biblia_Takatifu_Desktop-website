@@ -1,6 +1,8 @@
 import { ArrowDownToLine, CheckCircle2, Monitor, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ImageWithFallback } from '../components/ImageWithFallback';
+import { LiveStatsStrip } from '../components/LiveStatsStrip';
+import { MaintenanceActivationNotice } from '../components/MaintenanceActivationNotice';
 import { useFirebase } from '../context/FirebaseContext';
 import { isFirebaseConfigured } from '../lib/firebase';
 import { fetchLatestReleases, type ReleaseDoc } from '../lib/firestoreService';
@@ -454,6 +456,10 @@ export function HomePage({ onNavigate }: HomePageProps) {
               )}
             </div>
           </div>
+
+          <LiveStatsStrip />
+
+          <MaintenanceActivationNotice />
         </div>
       </section>
 

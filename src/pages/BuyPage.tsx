@@ -1,6 +1,7 @@
 import { ArrowRight, Check, MessageCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CopyButton } from '../components/CopyButton';
+import { MaintenanceActivationNotice } from '../components/MaintenanceActivationNotice';
 import { useFirebase } from '../context/FirebaseContext';
 import { extractFriendlyFirestoreMessage, isFirebaseConfigured } from '../lib/firebase';
 import { createPublicOrder } from '../lib/firestoreService';
@@ -103,6 +104,8 @@ export function BuyPage({ queryString, onNavigate }: BuyPageProps) {
           kumbukumbu ya muamala ili uhakikiwe na kupokea License Key yako.
         </p>
       </div>
+
+      <MaintenanceActivationNotice compact />
 
       {/* Pricing Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">

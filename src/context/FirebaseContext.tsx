@@ -1,12 +1,28 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { auth, isFirebaseConfigured, testConnection } from '../lib/firebase';
 import {
+  DEFAULT_LICENSE_STATUS,
   EMPTY_SETTINGS,
+  buildLocalSiteMetricsSummary,
   checkIsAdminUser,
+  fetchSiteMetricsSummary,
+  recordSiteVisitOnce,
+  subscribeLicenseStatus,
   subscribePaymentSettings,
+  subscribeSiteMetrics,
+  type LicenseStatusSettings,
   type PaymentAndContactSettings,
 } from '../lib/firestoreService';
+import type { SiteMetricsSummary } from '../lib/siteMetrics';
 
 interface FirebaseContextValue {
   user: User | null;
@@ -15,7 +31,12 @@ interface FirebaseContextValue {
   adminCheckLoading: boolean;
   settings: PaymentAndContactSettings;
   settingsLoaded: boolean;
+  licenseStatus: LicenseStatusSettings;
+  siteMetrics: SiteMetricsSummary;
+  refreshSiteMetrics: () => Promise<void>;
 }
+
+const DEFAULT_SITE_METRICS: SiteMetricsSummary = buildLocalSiteMetricsSummary();
 
 const FirebaseContext = createContext<FirebaseContextValue>({
   user: null,
@@ -24,6 +45,9 @@ const FirebaseContext = createContext<FirebaseContextValue>({
   adminCheckLoading: true,
   settings: EMPTY_SETTINGS,
   settingsLoaded: false,
+  licenseStatus: DEFAULT_LICENSE_STATUS,
+  siteMetrics: DEFAULT_SITE_METRICS,
+  refreshSiteMetrics: async () => {},
 });
 
 export function FirebaseProvider({ children }: { children: ReactNode }) {
@@ -33,6 +57,27 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [adminCheckLoading, setAdminCheckLoading] = useState(true);
   const [settings, setSettings] = useState<PaymentAndContactSettings>(EMPTY_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatusSettings>(
+    DEFAULT_LICENSE_STATUS
+  );
+  const [siteMetrics, setSiteMetrics] = useState<SiteMetricsSummary>(
+    () => buildLocalSiteMetricsSummary()
+  );
+  const visitLoggedRef = useRef(false);
+
+  const refreshSiteMetrics = useCallback(async () => {
+    const next = await fetchSiteMetricsSummary();
+    setSiteMetrics(next);
+  }, []);
+
+  // Log a single visit per browser session (sessionStorage `mrdata_visit_logged`)
+  useEffect(() => {
+    if (visitLoggedRef.current) return;
+    visitLoggedRef.current = true;
+    void recordSiteVisitOnce().then((next) => {
+      setSiteMetrics(next);
+    });
+  }, []);
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
@@ -54,6 +99,19 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       }
     );
 
+    const unsubLicenseStatus = subscribeLicenseStatus((next) => {
+      setLicenseStatus(next);
+    });
+
+    const unsubSiteMetrics = subscribeSiteMetrics((next) => {
+      setSiteMetrics((prev) => {
+        if (next.source === 'local' && prev.source === 'api') {
+          return prev;
+        }
+        return next;
+      });
+    });
+
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
@@ -74,6 +132,8 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
     return () => {
       unsubSettings();
+      unsubLicenseStatus();
+      unsubSiteMetrics();
       unsubAuth();
     };
   }, []);
@@ -87,6 +147,9 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         adminCheckLoading,
         settings,
         settingsLoaded,
+        licenseStatus,
+        siteMetrics,
+        refreshSiteMetrics,
       }}
     >
       {children}

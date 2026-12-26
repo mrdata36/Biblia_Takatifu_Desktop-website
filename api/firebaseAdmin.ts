@@ -4,7 +4,7 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 let cachedApp: App | null = null;
 let cachedDb: Firestore | null = null;
 
-function stripOuterQuotes(value: string): string {
+export function stripOuterQuotes(value: string): string {
   const trimmed = value.trim();
   if (
     trimmed.length >= 2 &&

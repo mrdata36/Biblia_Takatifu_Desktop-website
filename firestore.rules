@@ -167,6 +167,54 @@ service cloud.firestore {
       data.updatedAt == request.time;
     }
 
+    function isValidLicenseStatus(data) {
+      return data.keys().hasAll(['maintenanceEnabled', 'updatedAt']) &&
+      data.keys().hasOnly(['maintenanceEnabled', 'updatedAt']) &&
+      data.maintenanceEnabled is bool &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidTempKeyConfig(data) {
+      return data.keys().hasAll(['label', 'keyNote', 'updatedAt']) &&
+      data.keys().hasOnly(['label', 'keyNote', 'updatedAt']) &&
+      data.label is string && data.label.size() <= 120 &&
+      data.keyNote is string && data.keyNote.size() <= 500 &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidSiteMetrics(data) {
+      return data.keys().hasAll([
+        'totalVisitors', 'todayVisitors', 'todayDate',
+        'baseVisitors', 'baseActiveUsers', 'activeUsersCount', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'totalVisitors', 'todayVisitors', 'todayDate',
+        'baseVisitors', 'baseActiveUsers', 'activeUsersCount', 'updatedAt'
+      ]) &&
+      data.totalVisitors is number && data.totalVisitors >= 0 &&
+      data.todayVisitors is number && data.todayVisitors >= 0 &&
+      data.todayDate is string && data.todayDate.size() <= 20 &&
+      data.baseVisitors is number && data.baseVisitors >= 0 &&
+      data.baseActiveUsers is number && data.baseActiveUsers >= 0 &&
+      data.activeUsersCount is number && data.activeUsersCount >= 0 &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidActiveUser(data) {
+      return data.keys().hasAll([
+        'deviceId', 'source', 'status', 'lastSeenAt', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'deviceId', 'label', 'source', 'status', 'lastSeenAt', 'createdAt'
+      ]) &&
+      data.deviceId is string && data.deviceId.size() >= 2 && data.deviceId.size() <= 120 &&
+      (!('label' in data) || (data.label is string && data.label.size() <= 100)) &&
+      data.source in ['online_license', 'temp_master_key', 'trial'] &&
+      data.status in ['active', 'expired'] &&
+      data.lastSeenAt is timestamp &&
+      data.createdAt is timestamp;
+    }
+
     // Trusted admin UID allowlist (managed only via Console or Admin SDK)
     match /admins/{adminUid} {
       allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
@@ -229,19 +277,59 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Dynamic Payment & Contact Settings
+    // Dynamic Payment & Contact Settings + Public Maintenance Flag + Public Aggregate Site Metrics
     match /settings/{settingId} {
-      allow get: if settingId == 'payment_and_contact';
+      allow get: if settingId == 'payment_and_contact' || settingId == 'license_status' || settingId == 'site_metrics';
       allow list: if isAdmin();
-      allow create: if isAdmin() && settingId == 'payment_and_contact' && isValidSettings(incoming());
-      allow update: if isAdmin() && settingId == 'payment_and_contact' && isValidSettings(incoming()) &&
+      allow create: if isAdmin() && (
+        (settingId == 'payment_and_contact' && isValidSettings(incoming())) ||
+        (settingId == 'license_status' && isValidLicenseStatus(incoming())) ||
+        (settingId == 'site_metrics' && isValidSiteMetrics(incoming()))
+      );
+      allow update: if isAdmin() && (
+        (settingId == 'payment_and_contact' && isValidSettings(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'mpesaNumber', 'mpesaName', 'mixxByYasNumber', 'mixxByYasName',
+            'airtelMoneyNumber', 'airtelMoneyName', 'lipaNamba',
+            'paymentInstructionsNote', 'supportWhatsapp', 'supportPhone',
+            'supportEmail', 'businessName', 'updatedAt'
+          ])) ||
+        (settingId == 'license_status' && isValidLicenseStatus(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'maintenanceEnabled', 'updatedAt'
+          ])) ||
+        (settingId == 'site_metrics' && isValidSiteMetrics(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'totalVisitors', 'todayVisitors', 'todayDate',
+            'baseVisitors', 'baseActiveUsers', 'activeUsersCount', 'updatedAt'
+          ]))
+      );
+      allow delete: if false;
+    }
+
+    // Strictly Admin-only config (e.g., Temporary Master Key label/note — never public)
+    match /admin_config/{configId} {
+      allow get: if isAdmin() && isValidId(configId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && configId == 'temporary_master_key' && isValidTempKeyConfig(incoming());
+      allow update: if isAdmin() && configId == 'temporary_master_key' && isValidTempKeyConfig(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'mpesaNumber', 'mpesaName', 'mixxByYasNumber', 'mixxByYasName',
-          'airtelMoneyNumber', 'airtelMoneyName', 'lipaNamba',
-          'paymentInstructionsNote', 'supportWhatsapp', 'supportPhone',
-          'supportEmail', 'businessName', 'updatedAt'
+          'label', 'keyNote', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // Strictly Admin-only Active Users records (manual/temp master key/trial tracking)
+    match /active_users/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(recordId) && isValidActiveUser(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(recordId) && isValidActiveUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'deviceId', 'label', 'source', 'status', 'lastSeenAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(recordId);
     }
   }
 }
